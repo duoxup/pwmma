@@ -288,6 +288,29 @@ def test_smooth_section_energy_matches_dense_truth(smoothing_case) -> None:
     assert err < 1e-5, f"max dense-grid power error {err:.2e}"
 
 
+def test_smooth_section_energy_unsmoothed_interp(smoothing_case) -> None:
+    truth, coarse, dense = smoothing_case
+    sec = coarse.get_section(2)
+    smooth = pwmma.smooth_section_energy(sec, dense)
+
+    un = smooth["unsmoothed_mode_ids"]
+    assert un.size > 0
+    assert smooth["unsmoothed_modal_power"].shape == (dense.size, un.size)
+
+    # masks are analytic and exact, same construction as the smoothed path
+    tsec = truth.get_section(2)
+    np.testing.assert_array_equal(
+        smooth["unsmoothed_propagating_mask"], tsec.propagating_mask[:, un])
+    np.testing.assert_array_equal(
+        smooth["unsmoothed_evanescent_mask"], tsec.evanescent_mask[:, un])
+
+    # linear interpolation passes exactly through the true samples
+    idx = np.searchsorted(dense, sec.freqs)
+    np.testing.assert_allclose(
+        smooth["unsmoothed_modal_power"][idx, :], sec.modal_power[:, un],
+        rtol=0, atol=1e-14)
+
+
 def test_smooth_section_energy_power_floor_and_errors(smoothing_case) -> None:
     import dataclasses
 

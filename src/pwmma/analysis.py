@@ -970,13 +970,19 @@ def smooth_section_energy(
     cause is an in-band cutoff of the mode itself: the branch point is not
     meromorphic AND the sparse samples do not resolve it (an independent
     per-curve AAA fails just as hard there), so no rebuilt curve would be
-    trustworthy — callers should show such modes as the plain sampled polyline.
-    Healthy modes sit ~5 orders of magnitude below the default gate.
+    trustworthy — such modes are kept visible as their sampled polyline
+    instead (see below). Healthy modes sit ~5 orders of magnitude below the
+    default gate.
 
     Returns a plain-numpy dict: ``freqs``, ``mode_ids`` (smoothed modes),
     ``modal_power``, ``propagating_mask``, ``evanescent_mask`` (all dense,
-    shaped ``(n_dense,)`` / ``(K,)`` / ``(n_dense, K)``) plus
-    ``unsmoothed_mode_ids``.
+    shaped ``(n_dense,)`` / ``(K,)`` / ``(n_dense, K)``), plus the refused
+    modes as ``unsmoothed_mode_ids`` with dense ``unsmoothed_modal_power`` /
+    ``unsmoothed_propagating_mask`` / ``unsmoothed_evanescent_mask``
+    (``(n_dense, U)``). Unsmoothed power is plain linear interpolation
+    between the true samples — convenient to plot alongside the rebuilt
+    curves, but carrying no model content between sample points. The masks
+    are analytic and exact for both groups.
     """
     if section.wg is None:
         raise ValueError("section.wg is required to rebuild the analytic factors")
@@ -1021,7 +1027,8 @@ def smooth_section_energy(
                       else np.empty((n_dense, 0), dtype=complex))
 
     wg = _lossless_wg(section.wg)
-    prop_mask = _propagating_mask(wg, freqs_dense)[:, kept]
+    prop_all = _propagating_mask(wg, freqs_dense)
+    prop_mask = prop_all[:, kept]
     z_dense = np.asarray(hc.impedance_array(wg, freqs_dense))[:, kept]
     p_dense = np.asarray(hc.propagation_factor_array(wg, freqs_dense))[:, kept]
     backward_left = p_dense * backward_right
@@ -1029,11 +1036,25 @@ def smooth_section_energy(
     modal_power, prop_mask, evan_mask = _calc_modal_power(
         forward_left, backward_left, backward_right, z_dense, prop_mask, cnp=np,
     )
+
+    # Refused modes: linear interpolation of the samples (no model content
+    # between sample points); masks stay analytic like the smoothed path.
+    un = np.asarray(unsmoothed_ids, dtype=int)
+    order = np.argsort(F)
+    un_power = (np.stack([np.interp(freqs_dense, F[order],
+                                    section.modal_power[order, m])
+                          for m in un], axis=1)
+                if un.size else np.empty((n_dense, 0)))
+    un_prop = prop_all[:, un]
+
     return {
         "freqs": freqs_dense,
         "mode_ids": kept,
         "modal_power": modal_power,
         "propagating_mask": prop_mask,
         "evanescent_mask": evan_mask,
-        "unsmoothed_mode_ids": np.asarray(unsmoothed_ids, dtype=int),
+        "unsmoothed_mode_ids": un,
+        "unsmoothed_modal_power": un_power,
+        "unsmoothed_propagating_mask": un_prop,
+        "unsmoothed_evanescent_mask": ~un_prop,
     }
