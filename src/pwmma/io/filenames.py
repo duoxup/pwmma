@@ -9,7 +9,9 @@ Created on Thu Jan  8 21:18:05 2026
 import re
 
 from waveguides import WG
+
 from ..inputs import Transition
+from ..utils import center_offset
 
 WGTransition = Transition
 
@@ -53,9 +55,23 @@ def wg_cross_repr(wg: WG) -> str:
 def wg_repr(wg: WG) -> str:
     return f'{wg_cross_repr(wg)}_n{wg.N}'
 
+
+def transition_cross_keys(wgt: WGTransition):
+    small, large = wgt.wg1, wgt.wg2
+    dx, dy = center_offset(small, large)
+    aperture = wg_cross_repr(small)
+    if small.cross_tag == "rec":
+        # Rectangular aperture integrals now use continuous sinc limits.
+        aperture += '_v2'
+    if dx or dy:
+        # Store signed displacements in metres, at float precision.
+        aperture += f'_dx{float(dx) or 0.0}_dy{float(dy) or 0.0}'
+    return aperture, wg_cross_repr(large)
+
+
 def coupling_matrix_from_wgt(wgt: WGTransition, ext='.npy'):
-    wg1, wg2 = wgt.wg1, wgt.wg2
-    return '_&_'.join([wg_repr(wg1), wg_repr(wg2)])+ext
+    c1, c2 = transition_cross_keys(wgt)
+    return f'{c1}_n{wgt.wg1.N}_&_{c2}_n{wgt.wg2.N}{ext}'
 
 
 def parse_coupling_matrix_filename(fname: str):

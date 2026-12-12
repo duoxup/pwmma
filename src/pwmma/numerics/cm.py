@@ -7,17 +7,19 @@ Created on Thu Jan  8 20:07:29 2026
 """
 from __future__ import annotations
 
-from typing import Tuple, Union, Iterable
+from functools import partial
+from typing import Iterable, Tuple, Union
+
 import numpy as np
 
 from ..inputs import Transition
-
-from . import cm_cc, cm_rc, cm_cr, cm_rr
+from ..utils import center_offset, judge_cross_section_containment
+from . import cm_cc, cm_cr, cm_rc, cm_rr
 
 WGTransition = Transition
 
 
-def _wrapper_rec2rec(args):
+def _wrapper_rec2rec(args, dx=0.0, dy=0.0):
     i, j, a1, b1, a2, b2, mi_1, mi_2 = args
     mode_type_1, mode_type_2 = mi_1.mode_type, mi_2.mode_type
     m1, n1 = mi_1.mode_num1, mi_1.mode_num2
@@ -38,9 +40,10 @@ def _wrapper_rec2rec(args):
             func = cm_rr.ee
         case _:
             raise ValueError(f'Unknown mode info found: ({mode_type_1}, {mode_type_2})')
-    return i, j, func(*args_calc)
+    bounds = cm_rr.aperture_bounds(a1, b1, a2, b2, dx, dy)
+    return i, j, func(*args_calc, *bounds)
 
-def _wrapper_rec2cir(args):    #small rec to large circular --> cm_rc
+def _wrapper_rec2cir(args, dx=0.0, dy=0.0):    #small rec to large circular --> cm_rc
     i, j, a, b, R, mi_1, mi_2 = args
     mode_type_1, mode_type_2 = mi_1.mode_type, mi_2.mode_type
     mode_polar_dir_2 = mi_2.polar_dir
@@ -70,10 +73,10 @@ def _wrapper_rec2cir(args):    #small rec to large circular --> cm_rc
             func = cm_rc.eh_s
         case _:
             raise ValueError(f'Unknown mode info found: ({mode_type_1}, {mode_type_2}, {mode_polar_dir_2})')    
-    return i, j, func(*args_calc)
+    return i, j, func(*args_calc, dx - a / 2, dy - b / 2)
 
 
-def _wrapper_cir2rec(args):    #small cir to large rec --> cm_cr
+def _wrapper_cir2rec(args, dx=0.0, dy=0.0):    #small cir to large rec --> cm_cr
     i, j, R, a, b, mi_1, mi_2 = args            # mi_1 = cir (small), mi_2 = rec (large)
     type_cir, type_rec = mi_1.mode_type, mi_2.mode_type
     polar_cir = mi_1.polar_dir
@@ -103,9 +106,9 @@ def _wrapper_cir2rec(args):    #small cir to large rec --> cm_cr
             func = cm_cr.eh_s
         case _:
             raise ValueError(f'Unknown mode info found: ({type_cir}, {type_rec}, {polar_cir})')
-    return i, j, func(*args_calc)
+    return i, j, func(*args_calc, dx, dy)
 
-def _wrapper_cir2cir(args):    #wg1 is the smaller one
+def _wrapper_cir2cir(args, dx=0.0, dy=0.0):    #wg1 is the smaller one
     i, j, r01, r02, mi_1, mi_2 = args
     mode_type_1, mode_type_2 = mi_1.mode_type, mi_2.mode_type
     mode_polar_dir_1, mode_polar_dir_2 = mi_1.polar_dir, mi_2.polar_dir
@@ -151,7 +154,7 @@ def _wrapper_cir2cir(args):    #wg1 is the smaller one
             func = cm_cc.ee_ss
         case _:
             raise ValueError(f'Unknown mode info found: ({mode_type_1}, {mode_type_2}, {mode_polar_dir_1}, {mode_polar_dir_2})')
-    return i, j, func(*args_calc)
+    return i, j, func(*args_calc, np.hypot(dx, dy), np.arctan2(dy, dx))
     # return i, j, (mode_type_1, mode_type_2, mode_polar_dir_1, mode_polar_dir_2)
 
 
@@ -332,7 +335,8 @@ _VEC_KERNELS = {
 def _calc_coupling_matrix_scalar(wgt: WGTransition):
     """Serial per-element scalar evaluation: the correctness oracle for the
     vectorized kernels (see tests/test_cm_vectorized.py)."""
-    func_wrapper = _wrapper_selector(wgt)
+    dx, dy = center_offset(wgt.wg1, wgt.wg2)
+    func_wrapper = partial(_wrapper_selector(wgt), dx=dx, dy=dy)
     iterable_args = _args_mixer(wgt).flatten()
     res = _dispatcher_calc(func_wrapper, iterable_args)
     cm = _results_to_matrix_auto_shape(res, dtype=complex)
@@ -357,4 +361,7 @@ def calc_coupling_matrix(wgt: WGTransition):
     All four junction families (rec-rec, cir-cir, cir-rec, rec-cir) run
     vectorized and in-process; cap BLAS threads at the caller if desired
     (get_coupling_matrix wraps this in ``threadpool_limits(config.nproc)``)."""
+    geometry = judge_cross_section_containment(wgt)
+    if geometry == 2:
+        raise ValueError("calc_coupling_matrix requires wg1 to be the contained aperture.")
     return _calc_coupling_matrix_vectorized(wgt)

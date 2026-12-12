@@ -17,7 +17,7 @@ from waveguides import CirWG, RecWG
 from pwmma.inputs import Transition
 from pwmma.numerics.cm import calc_coupling_matrix
 
-_trap = getattr(np, "trapezoid", np.trapz)
+_trap = np.trapezoid if hasattr(np, "trapezoid") else np.trapz
 
 
 def _overlap_over_rect(rec, other, n=601):

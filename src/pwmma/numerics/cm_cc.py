@@ -10,6 +10,8 @@ Created on Sun Jan 11 20:04:45 2026
 import numpy as np
 from scipy.special import jv, jvp
 
+from ..utils import center_offset
+
 # The scalar 16 wrappers (hh_cc ... ee_ss) and cores (_hh_com/_he_com/_ee_com)
 # below are the reference oracle; the production path is block_vectorized at the
 # bottom of this file.
@@ -66,23 +68,23 @@ def _ee_com(r01, r02, q1, r1, q2, r2, x1, x2, norm_factor):
 
 def hh_cc(r01, r02, q1, r1, q2, r2, x1, x2, norm_factor, d=0, theta=0):   #M2HCC
     return _hh_com(r01, r02, q1, r1, q2, r2, x1, x2, norm_factor) * \
-        (jv(q1 + q2, x1 / r02 * d) * A(q2, q1, theta) + \
-         phase_parity(q2) * jv(q1 - q2, x1 / r02 * d) * C(q2, q1, theta))
+        (jv(q1 + q2, x2 / r02 * d) * A(q2, q1, theta) + \
+         phase_parity(q2) * jv(q1 - q2, x2 / r02 * d) * C(q2, q1, theta))
     
 def hh_sc(r01, r02, q1, r1, q2, r2, x1, x2, norm_factor, d=0, theta=0):
     return _hh_com(r01, r02, q1, r1, q2, r2, x1, x2, norm_factor) * \
-        (jv(q1 + q2, x1 / r02 * d) * B(q2, q1, theta) + \
-         phase_parity(q2) * jv(q1 - q2, x1 / r02 * d) * D(q2, q1, theta))
+        (jv(q1 + q2, x2 / r02 * d) * B(q2, q1, theta) + \
+         phase_parity(q2) * jv(q1 - q2, x2 / r02 * d) * -D(q2, q1, theta))
             
 def hh_cs(r01, r02, q1, r1, q2, r2, x1, x2, norm_factor, d=0, theta=0):
     return _hh_com(r01, r02, q1, r1, q2, r2, x1, x2, norm_factor) * \
-        (jv(q1 + q2, x1 / r02 * d) * B(q2, q1, theta) + \
-         phase_parity(q2) * jv(q1 - q2, x1 / r02 * d) * -D(q2, q1, theta))
+        (jv(q1 + q2, x2 / r02 * d) * B(q2, q1, theta) + \
+         phase_parity(q2) * jv(q1 - q2, x2 / r02 * d) * D(q2, q1, theta))
 
 def hh_ss(r01, r02, q1, r1, q2, r2, x1, x2, norm_factor, d=0, theta=0):
     return _hh_com(r01, r02, q1, r1, q2, r2, x1, x2, norm_factor) * \
-        (jv(q1 + q2, x1 / r02 * d) * -A(q2, q1, theta) + \
-         phase_parity(q2) * jv(q1 - q2, x1 / r02 * d) * C(q2, q1, theta))
+        (jv(q1 + q2, x2 / r02 * d) * -A(q2, q1, theta) + \
+         phase_parity(q2) * jv(q1 - q2, x2 / r02 * d) * C(q2, q1, theta))
             
 def eh_cc(*args, **kwargs):
     return 0.
@@ -105,21 +107,18 @@ def he_sc(r01, r02, q1, r1, q2, r2, x1, x2, norm_factor, d=0, theta=0):   #M2QCC
 
 def he_cc(r01, r02, q1, r1, q2, r2, x1, x2, norm_factor, d=0, theta=0):
     return _he_com(r01, r02, q1, r1, q2, r2, x1, x2, norm_factor) * \
-        (jv(q1 + q2, x2 / r02 *d) * -B(q2, q1, theta) - \
+        (jv(q1 + q2, x2 / r02 *d) * -B(q2, q1, theta) + \
          phase_parity(q2) * jv(q1 - q2, x2 / r02 * d) * D(q2, q1, theta))
 
 def he_ss(r01, r02, q1, r1, q2, r2, x1, x2, norm_factor, d=0, theta=0):
     return _he_com(r01, r02, q1, r1, q2, r2, x1, x2, norm_factor) * \
-        (jv(q1 + q2, x2 / r02 *d) * B(q2, q1, theta) - \
+        (jv(q1 + q2, x2 / r02 *d) * B(q2, q1, theta) + \
          phase_parity(q2) * jv(q1 - q2, x2 / r02 * d) * D(q2, q1, theta))
 
 def he_cs(r01, r02, q1, r1, q2, r2, x1, x2, norm_factor, d=0, theta=0):
     return _he_com(r01, r02, q1, r1, q2, r2, x1, x2, norm_factor) * \
         (jv(q1 + q2, x2 / r02 *d) * A(q2, q1, theta) - \
-         phase_parity(q2) * jv(q1 - q2, x2 / r02 * d) * A(q2, q1, theta)) 
-        #!!!DX20260112 Here is A + A in Wei Zhao's thesis pp. 42, not A + C?
-        #For now, there is no difference when theta=0
-            
+         phase_parity(q2) * jv(q1 - q2, x2 / r02 * d) * C(q2, q1, theta))
 
 def ee_cc(r01, r02, q1, r1, q2, r2, x1, x2, norm_factor, d=0, theta=0):   #M2ECC
     return _ee_com(r01, r02, q1, r1, q2, r2, x1, x2, norm_factor) * \
@@ -129,12 +128,12 @@ def ee_cc(r01, r02, q1, r1, q2, r2, x1, x2, norm_factor, d=0, theta=0):   #M2ECC
 def ee_sc(r01, r02, q1, r1, q2, r2, x1, x2, norm_factor, d=0, theta=0):
     return _ee_com(r01, r02, q1, r1, q2, r2, x1, x2, norm_factor) * \
         (jv(q1 + q2, x2 / r02 * d) * B(q2, q1, theta) + \
-         phase_parity(q2) * jv(q1 - q2, x2 / r02 * d) * D(q2, q1, theta))
+         phase_parity(q2) * jv(q1 - q2, x2 / r02 * d) * -D(q2, q1, theta))
 
 def ee_cs(r01, r02, q1, r1, q2, r2, x1, x2, norm_factor, d=0, theta=0):
     return _ee_com(r01, r02, q1, r1, q2, r2, x1, x2, norm_factor) * \
         (jv(q1 + q2, x2 / r02 * d) * B(q2, q1, theta) + \
-         phase_parity(q2) * jv(q1 - q2, x2 / r02 * d) * -D(q2, q1, theta))
+         phase_parity(q2) * jv(q1 - q2, x2 / r02 * d) * D(q2, q1, theta))
 
 def ee_ss(r01, r02, q1, r1, q2, r2, x1, x2, norm_factor, d=0, theta=0):
     return _ee_com(r01, r02, q1, r1, q2, r2, x1, x2, norm_factor) * \
@@ -180,15 +179,18 @@ def _ee_com_vec(r01, r02, q1, x1, x2, norm):
     return np.where(mask, limit, general)
 
 
-def block_vectorized(wg1, wg2, m1, m2, d=0.0, theta=0.0):
+def block_vectorized(wg1, wg2, m1, m2, d=None, theta=0.0):
     """(N1, N2) real coupling block for a cir(small) -> cir(large) junction.
 
     Vectorized equivalent of the 16-way scalar dispatch. Dispatch is on the
     (mode_type1, mode_type2) pair (selecting the core hh/he/eh=0/ee) with the
     (polar_dir1, polar_dir2) pair folded in as vectorized angular factors.
-    Written for general offset ``d`` and rotation ``theta`` (production uses the
-    concentric d=0, theta=0, which the scalar wrappers also default to).
+    The polar displacement (d, theta) points from the large to the small
+    center, measured from the common positive x axis.
     """
+    if d is None:
+        dx, dy = center_offset(wg1, wg2)
+        d, theta = np.hypot(dx, dy), np.arctan2(dy, dx)
     r01, r02 = wg1.r, wg2.r
     q1 = m1["mode_num1"][:, None]
     q2 = m2["mode_num1"][None, :]
@@ -210,10 +212,10 @@ def block_vectorized(wg1, wg2, m1, m2, d=0.0, theta=0.0):
     B_ = np.sin((q1 + q2) * theta)   # B(q2,q1,theta)
     C_ = np.cos((q2 - q1) * theta)   # C(q2,q1,theta)
     D_ = np.sin((q2 - q1) * theta)   # D(q2,q1,theta)
-    jvp_x1 = jv(q1 + q2, x1 / r02 * d)   # hh uses x1 in the Bessel argument
-    jvm_x1 = jv(q1 - q2, x1 / r02 * d)
-    jvp_x2 = jv(q1 + q2, x2 / r02 * d)   # he/ee use x2
-    jvm_x2 = jv(q1 - q2, x2 / r02 * d)
+    # Graf translation acts on the outer mode, so every block uses kc2*d.
+    kd = m2["kc"][None, :] * d
+    j_sum = jv(q1 + q2, kd)
+    j_diff = par_q2 * jv(q1 - q2, kd)
 
     def _sel(v11, v01, v10, v00):
         """Select by (polar_dir1, polar_dir2): cc/sc/cs/ss (c=1, s=0)."""
@@ -224,17 +226,16 @@ def block_vectorized(wg1, wg2, m1, m2, d=0.0, theta=0.0):
         return out
 
     f1 = _sel(A_, B_, B_, -A_)       # hh/ee: coeff of jv(q1+q2, .)
-    f2 = _sel(C_, D_, -D_, C_)       # hh/ee: coeff of parity(q2)*jv(q1-q2, .)
-    hh_ang = jvp_x1 * f1 + par_q2 * jvm_x1 * f2
-    ee_ang = jvp_x2 * f1 + par_q2 * jvm_x2 * f2
-    he_t1 = _sel(-B_, A_, A_, B_)    # he (irregular): coeff of jv(q1+q2, .)
-    he_t2 = _sel(-D_, C_, -A_, -D_)  # he: coeff of parity(q2)*jv(q1-q2, .)
-    he_ang = jvp_x2 * he_t1 + par_q2 * jvm_x2 * he_t2
+    f2 = _sel(C_, -D_, D_, C_)
+    area_ang = j_sum * f1 + j_diff * f2
+    # TE(small)-TM(large) uses the azimuthal derivative of the small
+    # potential on the rim: cos -> -sin and sin -> cos (q is in he_core).
+    he_ang = j_sum * _sel(-B_, A_, A_, B_) + j_diff * _sel(D_, C_, -C_, D_)
 
     out = np.zeros(np.broadcast_shapes(mt1.shape, mt2.shape), dtype=float)
-    out = np.where((mt1 == 1) & (mt2 == 1), (hh_core * hh_ang).real, out)   # hh
+    out = np.where((mt1 == 1) & (mt2 == 1), (hh_core * area_ang).real, out)   # hh
     out = np.where((mt1 == 1) & (mt2 == 0), (he_core * he_ang).real, out)   # he
-    out = np.where((mt1 == 0) & (mt2 == 0), (ee_core * ee_ang).real, out)   # ee
+    out = np.where((mt1 == 0) & (mt2 == 0), (ee_core * area_ang).real, out)   # ee
     # (mt1==0)&(mt2==1) -> eh == 0, already zero
     return out
 

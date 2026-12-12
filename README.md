@@ -82,6 +82,23 @@ fig, axes = pwmma.plot_section_energy_coupling(section)
 analysis.save_npz("energy_coupling.npz")
 ```
 
+## Off-center waveguide sections
+
+Set each center in the same transverse coordinate system, in metres (millimetres
+in the GUI). For example, this symmetric window has an offset rectangular port
+and an independently displaced dielectric disk.
+
+```python
+port = RecWG(a=7.112e-3, b=3.556e-3, l=2e-3, N=100, x0=0.12e-3, y0=-0.08e-3)
+guide = CirWG(r=4.2e-3, l=1.5e-3, N=400)
+disk = CirWG(r=5.4e-3, l=0.26e-3, er=9.2, N=800, y0=0.25e-3)
+chain = pwmma.Chain([port, guide, disk], sym=True)
+```
+
+Junctions with rectangular apertures use updated trigonometric integral
+limits and recompute their matrices when using an older cache.
+[Coupling formulas and references](docs/eccentric_junctions.md)
+
 ## Energy coupling analysis
 
 `analyze_energy_coupling(...)` recovers the modal net-power contribution on one or more internal

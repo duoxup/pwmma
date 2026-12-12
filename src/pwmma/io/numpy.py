@@ -33,8 +33,7 @@ def read_coupling_matrix_from_cache(wgt: WGTransition,
     shape (the smallest such matrix is used). Raises ``FileNotFoundError`` when
     no compatible cache exists, so the caller recomputes.
     """
-    want_c1 = filenames.wg_cross_repr(wgt.wg1)
-    want_c2 = filenames.wg_cross_repr(wgt.wg2)
+    want_c1, want_c2 = filenames.transition_cross_keys(wgt)
     n1, n2 = wgt.wg1.N, wgt.wg2.N
 
     # exact-match fast path: avoids scanning a possibly large directory

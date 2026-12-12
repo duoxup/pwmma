@@ -9,92 +9,50 @@ Coupling matrix between small rec. and large cir. waveguides
 
 import numpy as np
 
-def ImC(m, betad):
-    if betad == m * np.pi:
-        I = 1 / 2
-    else:
-        I = 1j * betad * ImM(m, betad)
-    return I
+from ..utils import center_offset
 
-def ImM(m, M):
-    I = ((-1)**m * np.exp(-1j * M) - 1) / ((M)**2 - (m * np.pi)**2)
-    return I
 
-def ImS(m, betad):
-    if betad == m * np.pi:
-        I = -1j / 2
-    else:
-        I = m * np.pi * ImM(m, betad)
-    return I
+def _fourier_integrals(m, beta, half_phase):
+    """Integrals of cos(m*pi*t) and sin(m*pi*t) times exp(-i*beta*t), 0 <= t <= 1."""
+    # Integrate the two complex exponentials separately. sinc(0) = 1
+    # supplies the limits at beta = +/- m*pi, including m = beta = 0.
+    order_phase = (1, 1j, -1, -1j)[m % 4]
+    u = beta / (2 * np.pi)
+    plus = order_phase * np.sinc(u - m / 2)
+    minus = order_phase.conjugate() * np.sinc(u + m / 2)
+    return half_phase * ((plus + minus) / 2), half_phase * ((plus - minus) / (2j))
 
-rtol_close = 1e-12
-atol_close = 1e-15
 
-rtol_close = 1e-21
-atol_close = 1e-24
-
-def imc_vec(m, betad, rtol=rtol_close, atol=atol_close):
-    m_int = int(round(m))
-    if not np.isclose(m, m_int):
+def _integrals_for_order(m, betad):
+    order = int(round(m))
+    if not np.isclose(m, order):
         raise ValueError(f"m must be integer-like, got {m!r}")
+    beta = np.asarray(betad, dtype=float)
+    return _fourier_integrals(order, beta, np.exp(-0.5j * beta))
 
-    betad_arr = np.asarray(betad, dtype=float)
 
-    # Special case: m == 0, match your original definition at betad==0
-    if m_int == 0:
-        with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
-            out = 1j * betad_arr * ((np.exp(-1j * betad_arr) - 1.0) / (betad_arr * betad_arr))
-        mask0 = np.isclose(betad_arr, 0.0, rtol=rtol, atol=atol)
-        out = out.astype(complex, copy=False)
-        out[mask0] = 0.5
-        return out.item() if np.isscalar(betad) else out
+def imc_vec(m, betad, rtol=None, atol=None):
+    """Cosine integral. The sinc form also covers resonance for any tolerance."""
+    return _integrals_for_order(m, betad)[0]
 
-    out = 1j * betad_arr * imm_vec_safe(m_int, betad_arr, rtol=rtol, atol=atol)
-    return out.item() if np.isscalar(betad) else out
 
-def ims_vec(m, betad, rtol=rtol_close, atol=atol_close):
-    m_int = int(round(m))
-    if not np.isclose(m, m_int):
-        raise ValueError(f"m must be integer-like, got {m!r}")
+def ims_vec(m, betad, rtol=None, atol=None):
+    """Sine integral with the same calling convention as imc_vec."""
+    return _integrals_for_order(m, betad)[1]
 
-    betad_arr = np.asarray(betad, dtype=float)
 
-    # Special case: m == 0, match your original definition
-    if m_int == 0:
-        out = np.zeros_like(betad_arr, dtype=complex)
-        mask0 = np.isclose(betad_arr, 0.0, rtol=rtol, atol=atol)
-        out[mask0] = -0.5j
-        return out.item() if np.isscalar(betad) else out
+def imm_vec_safe(m, M, rtol=None, atol=None):
+    if m == 0:
+        beta = np.asarray(M, dtype=float)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            return np.expm1(-1j * beta) / beta**2
+    return ims_vec(m, M) / (m * np.pi)
 
-    mp = m_int * np.pi
-    out = mp * imm_vec_safe(m_int, betad_arr, rtol=rtol, atol=atol)
-    return out.item() if np.isscalar(betad) else out
 
-def imm_vec_safe(m, M, rtol=rtol_close, atol=atol_close):
-    m_int = int(round(m))
-    if not np.isclose(m, m_int):
-        raise ValueError(f"m must be integer-like, got {m!r}")
+ImC = imc_vec
+ImS = ims_vec
+ImM = imm_vec_safe
 
-    mp = m_int * np.pi
-    M = np.asarray(M, dtype=float)
-
-    # NOTE: ImM for m=0 diverges at M->0; we keep it as-is and do NOT patch mp==0 here.
-    sgn = -1.0 if (m_int % 2) else 1.0
-
-    denom = M * M - mp * mp
-    numer = sgn * np.exp(-1j * M) - 1.0
-
-    with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
-        out = numer / denom
-
-    # Removable singularity for mp != 0 at M = ±mp
-    if mp != 0.0:
-        mask = np.isclose(np.abs(M), mp, rtol=rtol, atol=atol)
-        if np.any(mask):
-            out = out.astype(complex, copy=False)
-            out[mask] = -1j / (2.0 * mp)
-
-    return out
 
 def c_l(l, N):
     return np.cos(l * 2 * np.pi / N)
@@ -280,36 +238,13 @@ _I_POW = np.array([1.0, 1j, -1.0, -1j])   # exact i**k for integer arrays (k % 4
 _CHUNK_BYTES = 256 * 2**20
 
 
-def _im_tables(vals, M, expM):
-    """ImC and ImS tables for the integer orders ``vals`` over ``M``, reusing
-    ``expM = exp(-1j*M)`` (which is order-independent) and sharing the ImM core
-    between the C and S variants of each order. Formulas, branches and
-    tolerances are verbatim imc_vec / ims_vec / imm_vec_safe — per-point values
-    are identical to the scalar oracle's; this only removes recomputation.
-    Returns (imc_tab, ims_tab), each shaped (len(vals),) + M.shape, complex."""
-    imc = np.empty((len(vals),) + M.shape, dtype=complex)
+def _im_tables(vals, beta):
+    """Fourier integrals indexed by (rectangular order, circular mode, angle)."""
+    half_phase = np.exp(-0.5j * beta)
+    imc = np.empty((len(vals),) + beta.shape, dtype=complex)
     ims = np.empty_like(imc)
-    for k, v in enumerate(int(v) for v in vals):
-        if v == 0:
-            with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
-                c0 = 1j * M * ((expM - 1.0) / (M * M))
-            mask0 = np.isclose(M, 0.0, rtol=rtol_close, atol=atol_close)
-            c0[mask0] = 0.5
-            s0 = np.zeros(M.shape, dtype=complex)
-            s0[mask0] = -0.5j
-            imc[k], ims[k] = c0, s0
-            continue
-        mp = v * np.pi
-        sgn = -1.0 if (v % 2) else 1.0
-        denom = M * M - mp * mp
-        numer = sgn * expM - 1.0
-        with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
-            imm = numer / denom
-        mask = np.isclose(np.abs(M), mp, rtol=rtol_close, atol=atol_close)
-        if np.any(mask):
-            imm[mask] = -1j / (2.0 * mp)
-        imc[k] = 1j * M * imm
-        ims[k] = mp * imm
+    for k, order in enumerate(vals):
+        imc[k], ims[k] = _fourier_integrals(order, beta, half_phase)
     return imc, ims
 
 
@@ -335,7 +270,8 @@ def block_vectorized(wg1, wg2, m1, m2, n_quad=_N_QUAD):
     angular factor (uniform across hh/he/ee, matching cm._wrapper_rec2cir).
     """
     a, b = wg1.a, wg1.b
-    x1, y1 = -a / 2.0, -b / 2.0
+    dx, dy = center_offset(wg1, wg2)
+    x1, y1 = dx - a / 2, dy - b / 2
 
     mm = m1["mode_num1"]
     nn = m1["mode_num2"]
@@ -377,12 +313,8 @@ def block_vectorized(wg1, wg2, m1, m2, n_quad=_N_QUAD):
         ang = np.where((pd_cir[js] == 1)[:, None], np.cos(lq), np.sin(lq))
         W = ang * phase_ * (a * b)                              # (jc, nq)
 
-        # ImC/ImS tables — exp(-1j*beta) is order-independent, so evaluate it
-        # once per chunk and share it (and the ImM core) across all orders.
-        exp_a = np.exp(-1j * beta_a)
-        exp_b = np.exp(-1j * beta_b)
-        Gc, Gs = _im_tables(mvals, beta_a, exp_a)     # (n_m, jc, nq)
-        Hc, Hs = _im_tables(nvals, beta_b, exp_b)     # (n_n, jc, nq)
+        Gc, Gs = _im_tables(mvals, beta_a)
+        Hc, Hs = _im_tables(nvals, beta_b)
         Gc = np.moveaxis(Gc, 0, 1)                    # -> (jc, n_m, nq) views
         Gs = np.moveaxis(Gs, 0, 1)
         Hc = np.moveaxis(Hc, 0, 1)

@@ -7,7 +7,9 @@ Created on Sun Jan 11 20:04:19 2026
 """
 
 import numpy as np
-from numpy import pi, cos, sin
+from numpy import pi, sin
+
+from ..utils import center_offset
 
 # Scalar hh/he/eh/ee (and intcc*/intss*) below are the reference oracle; the
 # production path is block_vectorized at the bottom of this file.
@@ -17,37 +19,38 @@ def phase_parity(x: int):
     sgn = -1.0 if (x_int % 2) else 1.0
     return sgn
 
+def _trig_overlaps(length, outer_length, m1, m2, left, right):
+    """Integrals of cos*cos and sin*sin on one side of the small rectangle."""
+    # Product-to-sum at the midpoint. sinc handles commensurate and nearly
+    # commensurate spatial frequencies without division by their difference.
+    outer_order = m2 * length / outer_length
+    outer_phase = (m2 * pi / outer_length) * ((left + right) / 2)
+    inner_phase = m1 * pi / 2
+    diff = np.cos(outer_phase - inner_phase) * np.sinc((outer_order - m1) / 2)
+    total = np.cos(outer_phase + inner_phase) * np.sinc((outer_order + m1) / 2)
+    return length / 2 * (diff + total), length / 2 * (diff - total)
+
+
 def intcc1(a1, a2, m1, m2, x1, x2):
-    if m2 == m1 and m1 == 0:
-        return a1
-    elif m2*a1 == m1*a2 and m2*m1 != 0:
-        return a1/2 * cos(m2 * pi / a2 * x1)
-    else:
-        return m2 * a2 * a1**2 / (pi * ((m2 * a1)**2 - (m1 * a2)**2)) *\
-            (phase_parity(m1) * sin(m2 * pi / a2 * x2) - sin(m2 * pi / a2 * x1))
+    return _trig_overlaps(a1, a2, m1, m2, x1, x2)[0]
+
 
 def intcc2(b1, b2, n1, n2, y1, y2):
-    if n2 == n1 and n1 == 0:
-        return b1
-    elif n2*b1 == n1*b2 and n2*n1 != 0:
-        return b1/2 * cos(n2 * pi / b2 * y1)
-    else:
-        return n2 * b2 * b1**2 / (pi * ((n2 * b1)**2 - (n1 * b2)**2)) *\
-            (phase_parity(n1) * sin(n2 * pi / b2 * y2) - sin(n2 * pi / b2 * y1))
+    return _trig_overlaps(b1, b2, n1, n2, y1, y2)[0]
+
 
 def intss1(a1, a2, m1, m2, x1, x2):
-    if m2*a1 == m1*a2:
-        return a1/2 * cos(m2 * pi / a2 * x1)
-    else:
-        return m1 * a2**2 * a1 / (pi * ((m2 * a1)**2 - (m1 * a2)**2)) *\
-            (phase_parity(m1) * sin(m2 * pi / a2 * x2) - sin(m2 * pi / a2 * x1))
+    return _trig_overlaps(a1, a2, m1, m2, x1, x2)[1]
+
 
 def intss2(b1, b2, n1, n2, y1, y2):
-    if n2*b1 == n1*b2:
-        return b1/2 * cos(n2 * pi / b2 * y1)
-    else:
-        return n1 * b2**2 * b1 / (pi * ((n2 * b1)**2 - (n1 * b2)**2)) *\
-            (phase_parity(n1) * sin(n2 * pi / b2 * y2) - sin(n2 * pi / b2 * y1))
+    return _trig_overlaps(b1, b2, n1, n2, y1, y2)[1]
+
+
+def aperture_bounds(a1, b1, a2, b2, dx, dy):
+    return (dx + (a2 - a1) / 2, dx + (a2 + a1) / 2,
+            dy + (b2 - b1) / 2, dy + (b2 + b1) / 2)
+
 
 def xys_concentric(a1, b1, a2, b2, x1, x2, y1, y2):
     x1 = a2/2 - a1/2 if x1 is None else x1
@@ -81,42 +84,6 @@ def ee(a1, b1, a2, b2, m1, n1, m2, n2, kc_mn1, kc_mn2, norm_factor,
 
 # %% Vectorized kernel (production path)
 
-def _intcc_vec(a1, a2, m1, m2, x1, x2):
-    """Vectorized intcc over integer index grids m1, m2 (a1, a2, x1, x2 scalar).
-
-    Three branches, matching the scalar intcc1/intcc2:
-      m2==m1==0            -> a1
-      m2*a1==m1*a2 (m!=0)  -> a1/2 * cos(m2*pi/a2*x1)
-      else                 -> resonance form (denominator guarded).
-    """
-    par1 = np.where(m1 % 2 == 0, 1.0, -1.0)
-    denom = (m2 * a1) ** 2 - (m1 * a2) ** 2
-    safe = np.where(denom == 0.0, 1.0, denom)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        general = (m2 * a2 * a1 ** 2 / (pi * safe)
-                   * (par1 * np.sin(m2 * pi / a2 * x2) - np.sin(m2 * pi / a2 * x1)))
-    branch2 = a1 / 2 * np.cos(m2 * pi / a2 * x1)
-    out = np.where((m2 * a1 == m1 * a2) & (m2 * m1 != 0), branch2, general)
-    out = np.where((m2 == m1) & (m1 == 0), a1, out)
-    return out
-
-
-def _intss_vec(a1, a2, m1, m2, x1, x2):
-    """Vectorized intss over integer index grids m1, m2. Two branches, matching
-    the scalar intss1/intss2:
-      m2*a1==m1*a2 -> a1/2 * cos(m2*pi/a2*x1)
-      else         -> resonance form (denominator guarded).
-    """
-    par1 = np.where(m1 % 2 == 0, 1.0, -1.0)
-    denom = (m2 * a1) ** 2 - (m1 * a2) ** 2
-    safe = np.where(denom == 0.0, 1.0, denom)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        general = (m1 * a2 ** 2 * a1 / (pi * safe)
-                   * (par1 * np.sin(m2 * pi / a2 * x2) - np.sin(m2 * pi / a2 * x1)))
-    branch1 = a1 / 2 * np.cos(m2 * pi / a2 * x1)
-    return np.where(m2 * a1 == m1 * a2, branch1, general)
-
-
 def block_vectorized(wg1, wg2, m1, m2):
     """(N1, N2) real coupling block for a rec(small) -> rec(large) junction.
 
@@ -127,7 +94,8 @@ def block_vectorized(wg1, wg2, m1, m2):
     """
     a1, b1 = wg1.a, wg1.b
     a2, b2 = wg2.a, wg2.b
-    x1, x2, y1, y2 = xys_concentric(a1, b1, a2, b2, None, None, None, None)
+    dx, dy = center_offset(wg1, wg2)
+    x1, x2, y1, y2 = aperture_bounds(a1, b1, a2, b2, dx, dy)
 
     mt1 = m1["mode_type"][:, None]
     mt2 = m2["mode_type"][None, :]
@@ -139,10 +107,8 @@ def block_vectorized(wg1, wg2, m1, m2):
     kc2 = m2["kc"][None, :]
     norm = m1["norm_constant"][:, None] * m2["norm_constant"][None, :]
 
-    intcc1 = _intcc_vec(a1, a2, mm1, mm2, x1, x2)
-    intcc2 = _intcc_vec(b1, b2, nn1, nn2, y1, y2)
-    intss1 = _intss_vec(a1, a2, mm1, mm2, x1, x2)
-    intss2 = _intss_vec(b1, b2, nn1, nn2, y1, y2)
+    intcc1, intss1 = _trig_overlaps(a1, a2, mm1, mm2, x1, x2)
+    intcc2, intss2 = _trig_overlaps(b1, b2, nn1, nn2, y1, y2)
 
     hh_block = norm * kc1 ** 2 * intcc1 * intcc2
     ee_block = norm * kc2 ** 2 * intss1 * intss2

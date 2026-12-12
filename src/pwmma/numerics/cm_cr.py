@@ -29,6 +29,8 @@ from __future__ import annotations
 import numpy as np
 from scipy.special import jv, jvp
 
+from ..utils import center_offset
+
 _I_POW = (1.0, 1j, -1.0, -1j)
 
 
@@ -60,75 +62,83 @@ def _lommel(q, kc_cir, kc_rect, R, *, cir_te):
 
 
 # ---- area-integral angular sums over the 4 rectangular plane waves -----------
-# cn = cos(n*pi/2), sn = sin(n*pi/2); im = i^m, imi = i^-m; sgnq = (-1)^q.
-# Derived from cos*cos (TE rect) / sin*sin (TM rect) expanded into plane waves.
-
-def _sigma_cos_te(q, m, n, phi):    # circle cos-variant, TE rect (Psi=cos*cos)
-    cn = np.cos(n * np.pi / 2)
-    return 2 * cn * np.cos(q * phi) * (_ipow(m) + (-1)**q * _ipow(-m))
-
-
-def _sigma_sin_te(q, m, n, phi):    # circle sin-variant, TE rect
-    sn = np.sin(n * np.pi / 2)
-    return 2j * sn * np.sin(q * phi) * (_ipow(m) - (-1)**q * _ipow(-m))
+def _rect_phases(a, b, m, n, dx, dy):
+    """Rectangular standing-wave phases at the circular aperture center."""
+    xfactor = _ipow_vec(m) * np.exp(1j * m * np.pi * dx / a)
+    yphase = n * np.pi * (0.5 + dy / b)
+    return xfactor, yphase
 
 
-def _sigma_cos_tm(q, m, n, phi):    # circle cos-variant, TM rect (Phi=sin*sin)
-    sn = np.sin(n * np.pi / 2)
-    return 2j * sn * np.cos(q * phi) * (_ipow(m) - (-1)**q * _ipow(-m))
+def _sigma_cos_te(q, ipm, yphase, phi):    # circle cos-variant, TE rect (Psi=cos*cos)
+    cn = np.cos(yphase)
+    return 2 * cn * np.cos(q * phi) * (ipm + (-1)**q * ipm.conjugate())
 
 
-def _sigma_sin_tm(q, m, n, phi):    # circle sin-variant, TM rect
-    cn = np.cos(n * np.pi / 2)
-    return 2 * cn * np.sin(q * phi) * (_ipow(m) + (-1)**q * _ipow(-m))
+def _sigma_sin_te(q, ipm, yphase, phi):    # circle sin-variant, TE rect
+    sn = np.sin(yphase)
+    return 2j * sn * np.sin(q * phi) * (ipm - (-1)**q * ipm.conjugate())
+
+
+def _sigma_cos_tm(q, ipm, yphase, phi):    # circle cos-variant, TM rect (Phi=sin*sin)
+    sn = np.sin(yphase)
+    return 2j * sn * np.cos(q * phi) * (ipm - (-1)**q * ipm.conjugate())
+
+
+def _sigma_sin_tm(q, ipm, yphase, phi):    # circle sin-variant, TM rect
+    cn = np.cos(yphase)
+    return 2 * cn * np.sin(q * phi) * (ipm + (-1)**q * ipm.conjugate())
 
 
 # ---- hh : TE_cir x TE_rect  (area integral, prefactor k_c,cir^2) -------------
 
-def _hh(a, b, R, m, n, q, kc_cir, kc_rect, norm_factor, sigma):
+def _hh(a, b, R, m, n, q, kc_cir, kc_rect, norm_factor, sigma, dx, dy):
     phi = _phi_mn(a, b, m, n)
     intbb = _lommel(q, kc_cir, kc_rect, R, cir_te=True)
-    return kc_cir**2 * norm_factor * (np.pi / 2) * _ipow(q) * intbb * sigma(q, m, n, phi)
+    ipm, yphase = _rect_phases(a, b, m, n, dx, dy)
+    return kc_cir**2 * norm_factor * (np.pi / 2) * _ipow(q) * intbb * sigma(q, ipm, yphase, phi)
 
 
-def hh_c(a, b, R, m, n, q, kc_cir, kc_rect, norm_factor):
-    return _hh(a, b, R, m, n, q, kc_cir, kc_rect, norm_factor, _sigma_cos_te)
+def hh_c(a, b, R, m, n, q, kc_cir, kc_rect, norm_factor, dx=0.0, dy=0.0):
+    return _hh(a, b, R, m, n, q, kc_cir, kc_rect, norm_factor, _sigma_cos_te, dx, dy)
 
 
-def hh_s(a, b, R, m, n, q, kc_cir, kc_rect, norm_factor):
-    return _hh(a, b, R, m, n, q, kc_cir, kc_rect, norm_factor, _sigma_sin_te)
+def hh_s(a, b, R, m, n, q, kc_cir, kc_rect, norm_factor, dx=0.0, dy=0.0):
+    return _hh(a, b, R, m, n, q, kc_cir, kc_rect, norm_factor, _sigma_sin_te, dx, dy)
 
 
 # ---- ee : TM_cir x TM_rect  (area integral, prefactor k_c,rect^2) ------------
 
-def _ee(a, b, R, m, n, q, kc_cir, kc_rect, norm_factor, sigma):
+def _ee(a, b, R, m, n, q, kc_cir, kc_rect, norm_factor, sigma, dx, dy):
     phi = _phi_mn(a, b, m, n)
     intbb = _lommel(q, kc_cir, kc_rect, R, cir_te=False)
-    return kc_rect**2 * norm_factor * (-(np.pi / 2)) * _ipow(q) * intbb * sigma(q, m, n, phi)
+    ipm, yphase = _rect_phases(a, b, m, n, dx, dy)
+    return kc_rect**2 * norm_factor * (-(np.pi / 2)) * _ipow(q) * intbb * sigma(q, ipm, yphase, phi)
 
 
-def ee_c(a, b, R, m, n, q, kc_cir, kc_rect, norm_factor):
-    return _ee(a, b, R, m, n, q, kc_cir, kc_rect, norm_factor, _sigma_cos_tm)
+def ee_c(a, b, R, m, n, q, kc_cir, kc_rect, norm_factor, dx=0.0, dy=0.0):
+    return _ee(a, b, R, m, n, q, kc_cir, kc_rect, norm_factor, _sigma_cos_tm, dx, dy)
 
 
-def ee_s(a, b, R, m, n, q, kc_cir, kc_rect, norm_factor):
-    return _ee(a, b, R, m, n, q, kc_cir, kc_rect, norm_factor, _sigma_sin_tm)
+def ee_s(a, b, R, m, n, q, kc_cir, kc_rect, norm_factor, dx=0.0, dy=0.0):
+    return _ee(a, b, R, m, n, q, kc_cir, kc_rect, norm_factor, _sigma_sin_tm, dx, dy)
 
 
 # ---- he : TE_cir x TM_rect  (rim line integral; no radial Lommel) ------------
 # C_he = +/- norm * q * J_q(kc_cir R) * (pi/2) i^q * J_q(kc_rect R) * Sigma'
 #   cos-variant uses +Sigma'_S(tm) ; sin-variant uses -Sigma'_C(tm).
 
-def he_c(a, b, R, m, n, q, kc_cir, kc_rect, norm_factor):
+def he_c(a, b, R, m, n, q, kc_cir, kc_rect, norm_factor, dx=0.0, dy=0.0):
     phi = _phi_mn(a, b, m, n)
     pref = norm_factor * q * jv(q, kc_cir * R) * (np.pi / 2) * _ipow(q) * jv(q, kc_rect * R)
-    return pref * _sigma_sin_tm(q, m, n, phi)
+    ipm, yphase = _rect_phases(a, b, m, n, dx, dy)
+    return pref * _sigma_sin_tm(q, ipm, yphase, phi)
 
 
-def he_s(a, b, R, m, n, q, kc_cir, kc_rect, norm_factor):
+def he_s(a, b, R, m, n, q, kc_cir, kc_rect, norm_factor, dx=0.0, dy=0.0):
     phi = _phi_mn(a, b, m, n)
     pref = norm_factor * q * jv(q, kc_cir * R) * (np.pi / 2) * _ipow(q) * jv(q, kc_rect * R)
-    return -pref * _sigma_cos_tm(q, m, n, phi)
+    ipm, yphase = _rect_phases(a, b, m, n, dx, dy)
+    return -pref * _sigma_cos_tm(q, ipm, yphase, phi)
 
 
 # ---- eh : TM_cir x TE_rect  == 0 (TM_cir potential is zero on the disk rim) --
@@ -197,10 +207,10 @@ def block_vectorized(wg1, wg2, m1, m2):
     norm = (m1["plus_dir"] * m1["norm_constant"])[:, None] * m2["norm_constant"][None, :]
 
     phi = np.arctan2(nn * np.pi / b, mm * np.pi / a)
-    cn = np.cos(nn * np.pi / 2)
-    sn = np.sin(nn * np.pi / 2)
-    ipm = _ipow_vec(mm)
-    ipmm = _ipow_vec(-mm)
+    dx, dy = center_offset(wg1, wg2)
+    ipm, yphase = _rect_phases(a, b, mm, nn, dx, dy)
+    ipmm = ipm.conjugate()
+    cn, sn = np.cos(yphase), np.sin(yphase)
     sgnq = (-1.0) ** q
     cosqphi = np.cos(q * phi)
     sinqphi = np.sin(q * phi)

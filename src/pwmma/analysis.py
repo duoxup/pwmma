@@ -429,6 +429,8 @@ def _lossless_wg(wg: WG) -> WG:
     waveguide is still used by the main S-parameter computation).
     """
     common = dict(l=wg.l, N=wg.N, er=float(np.real(wg.er)), sigma=float("inf"))
+    if hasattr(wg, "x0"):
+        common.update(x0=wg.x0, y0=wg.y0)
     if wg.cross_tag == "rec":
         return type(wg)(a=wg.a, b=wg.b, **common)
     if wg.cross_tag == "cir":
