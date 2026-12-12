@@ -144,7 +144,20 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   padding: 3px 6px; min-width: 0;
   border-right: 1px solid var(--border-light);
 }
-.chain-row { display: flex; }
+.chain-row { display: flex; position: relative; }
+.chain-grip-column, .chain-grip { flex: 0 0 22px; }
+.chain-grip {
+  cursor: grab; padding: 0; color: var(--text-2);
+  background: var(--panel-bg); border: 0; border-radius: 0;
+  border-bottom: 1px solid var(--border-light);
+}
+.chain-grip:active { cursor: grabbing; }
+.chain-row.drop-before::before, .chain-row.drop-after::after {
+  content: ""; position: absolute; left: 0; right: 0; height: 2px;
+  background: var(--accent); pointer-events: none; z-index: 1;
+}
+.chain-row.drop-before::before { top: 0; }
+.chain-row.drop-after::after { bottom: 0; }
 .chain-row > input, .chain-row > div > input {
   min-width: 0;
   border: none; border-radius: 0;

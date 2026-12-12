@@ -47,26 +47,37 @@ def _parse_er(value) -> complex:
 def parse_waveguide(row: dict) -> WG:
     """Convert one chain-row dict (mm units) into a RecWG/CirWG (SI metres)."""
     kind = str(row.get("kind", "")).lower()
+    if kind not in ("rec", "cir"):
+        raise GuiInputError("select a waveguide type (rec or cir)")
     n = int(_num(row.get("N"), "N"))
     if n < 1:
         raise GuiInputError(f"'N' must be >= 1, got {n}")
     length = _positive(row.get("l"), "l") * 1e-3
     er = _parse_er(row.get("er", "1"))
     sigma = _positive(row.get("sigma", 5.8e7), "sigma")
+    center = {f: _num(row.get(f) or 0, f) * 1e-3 for f in ("x0", "y0")}
+    if not all(np.isfinite(v) for v in center.values()):
+        raise GuiInputError("Waveguide centers must be finite.")
+    # Concentric input also works with older waveguides constructors.
+    geometry = center if any(center.values()) else {}
     if kind == "rec":
         a = _positive(row.get("a"), "a") * 1e-3
         b = _positive(row.get("b"), "b") * 1e-3
-        return RecWG(a=a, b=b, l=length, N=n, er=er, sigma=sigma)
-    if kind == "cir":
-        r = _positive(row.get("r"), "r") * 1e-3
-        return CirWG(r=r, l=length, N=n, er=er, sigma=sigma)
-    raise GuiInputError(f"unknown waveguide kind {kind!r} (expected 'rec' or 'cir')")
+        return RecWG(a=a, b=b, l=length, N=n, er=er, sigma=sigma, **geometry)
+    r = _positive(row.get("r"), "r") * 1e-3
+    return CirWG(r=r, l=length, N=n, er=er, sigma=sigma, **geometry)
 
 
 def parse_chain(rows: Sequence[dict], sym: bool) -> Chain:
     if len(rows) < 2:
         raise GuiInputError("a chain needs at least 2 waveguide segments")
-    return Chain([parse_waveguide(r) for r in rows], sym=bool(sym))
+    guides = []
+    for i, row in enumerate(rows, start=1):
+        try:
+            guides.append(parse_waveguide(row))
+        except GuiInputError as exc:
+            raise GuiInputError(f"Waveguide {i}: {exc}") from exc
+    return Chain(guides, sym=bool(sym))
 
 
 def parse_freqs(start_ghz, stop_ghz, n_points) -> np.ndarray:

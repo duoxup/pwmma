@@ -33,10 +33,12 @@ def _theme(fig: go.Figure, *, axes: bool = True) -> go.Figure:
     return fig
 
 
-def _aperture_mm(row: dict) -> float:
-    if str(row.get("kind", "")).lower() == "rec":
-        return float(row.get("a", 0) or 0)
-    return 2.0 * float(row.get("r", 0) or 0)
+def _aperture_mm(row: dict, axis: str) -> float:
+    if row.get("kind") == "rec":
+        return float(row["a" if axis == "x" else "b"])
+    if row.get("kind") == "cir":
+        return 2.0 * float(row["r"])
+    return 0.0
 
 
 def _expand(rows: list[dict], sym: bool) -> list[tuple[dict, bool]]:
@@ -47,27 +49,31 @@ def _expand(rows: list[dict], sym: bool) -> list[tuple[dict, bool]]:
     return base
 
 
-def structure_preview_figure(rows: list[dict], sym: bool) -> go.Figure:
-    """Longitudinal schematic: width proportional to length l, height to aperture."""
+def structure_preview_figure(rows: list[dict], sym: bool, axis: str = "x") -> go.Figure:
+    """Project the physical chain onto the z–x or z–y plane, in millimetres."""
     fig = go.Figure()
     segments = _expand(list(rows), sym)
     x = 0.0
-    max_ap = 0.0
+    lower, upper = np.inf, -np.inf
     for row, is_mirror in segments:
         try:
-            length = max(float(row.get("l", 0) or 0), 1e-9)
-            ap = _aperture_mm(row)
-        except (TypeError, ValueError):
+            length = float(row.get("l") or 0)
+            ap = _aperture_mm(row, axis)
+            center = float(row.get(f"{axis}0") or 0)
+            is_dielectric = abs(complex(str(row.get("er") or "1"))) > 1.0001
+        except (KeyError, TypeError, ValueError):
             continue
-        max_ap = max(max_ap, ap)
-        is_dielectric = abs(complex(str(row.get("er", "1") or "1"))) > 1.0001
+        if length <= 0 or ap <= 0 or not np.isfinite([length, ap, center]).all():
+            continue
+        bottom, top = center - ap / 2, center + ap / 2
+        lower, upper = min(lower, bottom), max(upper, top)
         fill = _DIELECTRIC if is_dielectric else _METAL
         fig.add_shape(
             type="rect",
             x0=x,
             x1=x + length,
-            y0=-ap / 2,
-            y1=ap / 2,
+            y0=bottom,
+            y1=top,
             line=dict(color=_OUTLINE_MIRROR if is_mirror else _OUTLINE, dash="dash" if is_mirror else "solid"),
             fillcolor=fill,
             opacity=0.5 if is_mirror else 0.9,
@@ -79,7 +85,7 @@ def structure_preview_figure(rows: list[dict], sym: bool) -> go.Figure:
         # scaling, Plotly autoranges to fit the whole structure in the frame
         # (scaled down if needed) while preserving true proportions.
         fig.add_trace(go.Scatter(
-            x=[0, x], y=[-max_ap / 2 * 1.1, max_ap / 2 * 1.1],
+            x=[0, x], y=[lower, upper],
             mode="markers", marker=dict(opacity=0), hoverinfo="skip", showlegend=False,
         ))
     fig.update_layout(

@@ -53,6 +53,9 @@ def _left_panel(d: dict) -> html.Div:
     return html.Div([
         html.Fieldset([
             html.Legend("Structure preview"),
+            dcc.RadioItems(id="preview-axis", options=[{"label": "z–x", "value": "x"},
+                                                       {"label": "z–y", "value": "y"}],
+                           value="x", inline=True, className="inline-check"),
             dcc.Graph(id="structure-preview", config={"displayModeBar": False},
                       style={"height": "216px"}),
         ], className="group"),
@@ -72,7 +75,7 @@ def _left_panel(d: dict) -> html.Div:
             ], className="row", style={"marginTop": "6px"}),
             html.Div(
                 "a/r = rect width a or circle radius r · b = rect height (rect only) · "
-                "l = length · N = modes · εr = permittivity · σ = wall conductivity. "
+                "x0, y0 = transverse center (blank = 0) · l = length · N = modes · εr = permittivity · σ = wall conductivity. "
                 "Geometry in mm, σ in S/m.",
                 className="hint",
             ),
@@ -207,12 +210,14 @@ def _statusbar() -> html.Div:
 
 def build_layout() -> html.Div:
     d = defaults.load_defaults()
+    d["rows"] = [dict(row, _id=str(i)) for i, row in enumerate(d["rows"])]
     return html.Div([
         _titlebar(),
         _toolbar(d),
         html.Div([_left_panel(d), _right_panel()], className="app-body"),
         _statusbar(),
         dcc.Store(id="chain-store", data=d["rows"]),
+        dcc.Store(id="chain-move"),
         dcc.Store(id="result-store"),  # holds a cache token + meta, not the heavy arrays
         dcc.Store(id="save-tick"),  # server output for the "save as default" button
     ], id="app-root")

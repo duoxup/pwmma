@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
+from uuid import uuid4
 
 import numpy as np
 from dash import ALL, Input, Output, State, ctx, dcc, html, no_update
@@ -15,48 +16,69 @@ from . import adapter, defaults, figures
 # fields flex to fill the block (equal width) with 'N' ~20% wider. 'a/r' holds
 # rectangular width a or circular radius r; 'b' is rectangular-only (disabled
 # for circular guides).
-CHAIN_COLUMNS = [("Type", "0 0 72px"), ("a/r", "1"), ("b", "1"), ("l", "1"),
+CHAIN_COLUMNS = [("Type", "0 0 72px"), ("a/r", "1"), ("b", "1"), ("x0", "1"), ("y0", "1"), ("l", "1"),
                  ("N", "1.2"), ("εr", "1"), ("σ", "1")]
-_TRAILING_FIELDS = [("l", "1"), ("N", "1.2"), ("er", "1"), ("sigma", "1")]
+_TRAILING_FIELDS = [("x0", "1"), ("y0", "1"), ("l", "1"), ("N", "1.2"), ("er", "1"), ("sigma", "1")]
 
 
 def render_chain_header() -> html.Div:
     """Sticky grid-header row; shares CHAIN_COLUMNS flex values with the rows."""
-    cells = [html.Div(name, style={"flex": fl}) for name, fl in CHAIN_COLUMNS]
+    cells = [html.Div(className="chain-grip-column")]
+    cells.extend(html.Div(name, style={"flex": fl}) for name, fl in CHAIN_COLUMNS)
     cells.append(html.Div(style={"flex": "0 0 26px"}))  # over the delete column
     return html.Div(cells, className="chain-head")
 
 
 def render_chain_rows(rows: list[dict]) -> list:
     children = []
-    for i, row in enumerate(rows):
-        kind = str(row.get("kind", "rec")).lower()
-        first = "a" if kind == "rec" else "r"
+    for index, row in enumerate(rows):
+        i = row.get("_id", str(index))
+        kind = row.get("kind") or None
 
         def cell(f: str, fl: str, *, i=i, row=row):
+            value = row.get(f, 0 if f in ("x0", "y0") else "")
             return dcc.Input(id={"role": "wg-field", "i": i, "f": f}, type="text",
-                             debounce=True, value=str(row.get(f, "")), style={"flex": fl})
+                             debounce=True, value="" if value is None else str(value), style={"flex": fl})
 
         cells = [
+            html.Button("⠿", className="chain-grip", draggable="true", type="button",
+                        title="Drag to reorder, or use the up and down arrow keys",
+                        **{"aria-label": f"Move waveguide {index + 1}"}),
             html.Div(dcc.Dropdown(id={"role": "wg-kind", "i": i}, options=["rec", "cir"],
-                                  value=kind, clearable=False, className="chain-kind"),
+                                  value=kind, placeholder="Type", clearable=False, className="chain-kind"),
                      style={"flex": "0 0 72px"}),
-            cell(first, "1"),
         ]
+        if kind in ("rec", "cir"):
+            cells.append(cell("a" if kind == "rec" else "r", "1"))
+        else:
+            cells.append(dcc.Input(value="", disabled=True, style={"flex": "1"}))
         if kind == "rec":
             cells.append(cell("b", "1"))
         else:
-            cells.append(dcc.Input(value="—", disabled=True, style={"flex": "1"}))
+            cells.append(dcc.Input(value="—" if kind else "", disabled=True, style={"flex": "1"}))
         for f, fl in _TRAILING_FIELDS:
             cells.append(cell(f, fl))
         cells.append(html.Button("✕", id={"role": "wg-del", "i": i}, n_clicks=0,
                                  className="chain-del"))
-        children.append(html.Div(cells, className="chain-row"))
+        children.append(html.Div(cells, className="chain-row", key=i, **{"data-row-id": i}))
     return children
 
 
-def update_structure_preview(rows, sym_value):
-    return figures.structure_preview_figure(rows or [], sym=bool(sym_value))
+def update_structure_preview(rows, sym_value, axis="x"):
+    return figures.structure_preview_figure(rows or [], sym=bool(sym_value), axis=axis)
+
+
+def _move_row(rows, move):
+    """Insert the dragged row on the indicated side of the target row."""
+    ids = [r["_id"] for r in rows]
+    source, target = move["source"], move["target"]
+    if source == target or source not in ids or target not in ids:
+        return rows
+    ordered = rows.copy()
+    row = ordered.pop(ids.index(source))
+    index = next(i for i, r in enumerate(ordered) if r["_id"] == target)
+    ordered.insert(index + int(move["after"]), row)
+    return ordered
 
 
 def register_callbacks(app):
@@ -64,9 +86,10 @@ def register_callbacks(app):
         Output("structure-preview", "figure"),
         Input("chain-store", "data"),
         Input("sym", "value"),
+        Input("preview-axis", "value"),
     )
-    def _preview(rows, sym_value):
-        return update_structure_preview(rows, sym_value)
+    def _preview(rows, sym_value, axis):
+        return update_structure_preview(rows, sym_value, axis)
 
     @app.callback(
         Output("chain-store", "data"),
@@ -75,32 +98,40 @@ def register_callbacks(app):
         Input({"role": "wg-del", "i": ALL}, "n_clicks"),
         Input({"role": "wg-kind", "i": ALL}, "value"),
         Input({"role": "wg-field", "i": ALL, "f": ALL}, "value"),
+        Input("chain-move", "data"),
         State("chain-store", "data"),
         prevent_initial_call=True,
     )
-    def _edit(add_clicks, del_clicks, kinds, field_values, rows):
-        rows = list(rows or [])
-        # sync the live input values into the chain data
-        for inp in ctx.inputs_list[3]:  # wg-field inputs
-            cid = inp["id"]
-            if cid["i"] < len(rows):
-                rows[cid["i"]][cid["f"]] = inp.get("value", "")
-        for inp in ctx.inputs_list[2]:  # wg-kind inputs
-            if inp["id"]["i"] < len(rows):
-                rows[inp["id"]["i"]]["kind"] = inp.get("value", "cir")
+    def _edit(add_clicks, del_clicks, kinds, field_values, move, stored):
+        rows = [dict(row) for row in stored]
+        by_id = {row["_id"]: row for row in rows}
+        rebuild = False
+        # Read live values by segment ID, which stays attached across reorders.
+        for inp in ctx.inputs_list[3]:
+            field = inp["id"]
+            if field["i"] in by_id:
+                by_id[field["i"]][field["f"]] = inp["value"]
+        for inp in ctx.inputs_list[2]:
+            row = by_id.get(inp["id"]["i"])
+            if row is not None and row.get("kind") != inp["value"]:
+                row["kind"] = inp["value"]
+                rebuild = True
         trig = ctx.triggered_id
         if trig == "add-wg":
-            rows.append({"kind": "cir", "r": 4.2, "l": 1.0, "N": 64, "er": "1", "sigma": "5.8e7"})
-            return rows, render_chain_rows(rows)
-        if isinstance(trig, dict) and trig.get("role") in ("wg-del", "wg-kind"):
-            if trig["role"] == "wg-del":
-                i = trig["i"]
-                if 0 <= i < len(rows):
-                    rows.pop(i)
-            # row removed, or kind switched (different fields) -> rebuild that area
-            return rows, render_chain_rows(rows)
-        # a plain value edit: update data only, keep the inputs (no rebuild = no focus loss)
-        return rows, no_update
+            rows.append({"_id": uuid4().hex, "kind": None,
+                         **{f: "" for f, _ in _TRAILING_FIELDS}})
+            rebuild = True
+        elif trig == "chain-move" and move:
+            ordered = _move_row(rows, move)
+            rebuild |= ordered != rows
+            rows = ordered
+        elif isinstance(trig, dict) and trig["role"] == "wg-del":
+            # Inserting a new button also triggers the wildcard input at zero.
+            if any(b["id"] == trig and b["value"] for b in ctx.inputs_list[1]):
+                rows = [r for r in rows if r["_id"] != trig["i"]]
+                rebuild = True
+        return (rows if rows != stored else no_update,
+                render_chain_rows(rows) if rebuild else no_update)
 
     @app.callback(
         Output("save-tick", "data"),
@@ -116,7 +147,8 @@ def register_callbacks(app):
     def _save_default(n, rows, sym, f_start, f_stop, f_n, nproc,
                       use_gpu, precision, cache_enable, cache_dir, compute, sweep):
         defaults.save_defaults({
-            "rows": rows, "sym": list(sym or []),
+            "rows": [{k: v for k, v in row.items() if k != "_id"} for row in rows],
+            "sym": list(sym or []),
             "f_start": f_start, "f_stop": f_stop, "f_n": f_n,
             "nproc": nproc,
             "use_gpu": list(use_gpu or []), "precision": precision,

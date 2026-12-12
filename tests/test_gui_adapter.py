@@ -179,3 +179,8 @@ def test_run_adaptive_spars_shape_and_shared_samples():
     S = solver.smatrix_at(F[k])
     assert np.isclose(mp["s11"]["y"][k], S[0][0, 0])
     assert np.isclose(mp["s21"]["y"][k], S[2][0, 0])
+
+
+def test_eccentric_row_centers_in_mm():
+    wg = A.parse_waveguide({"kind": "cir", "r": 4.2, "l": 1, "N": 8, "x0": "-0.5", "y0": 0.25})
+    assert (wg.x0, wg.y0) == (-0.5e-3, 0.25e-3)
