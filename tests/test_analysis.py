@@ -12,8 +12,60 @@ from waveguides import CirWG, RecWG
 
 import pwmma
 
-
 matplotlib.use("Agg")
+
+
+def test_two_sections_with_matched_ports(tmp_path):
+    left = CirWG(r=4.2e-3, l=5e-3, N=24, sigma=np.inf)
+    right = CirWG(r=4.2e-3, l=3e-3, N=32, sigma=np.inf, x0=0.5e-3, y0=1e-3)
+    chain = pwmma.Chain([left, right])
+    cfg = pwmma.Config(nproc=1, use_gpu=False, use_double_precision=True)
+    freqs = np.array([25e9, 26e9, 27e9])
+    cms = [pwmma.get_coupling_matrix(t, cfg) for t in chain.transitions]
+    s11, _, s21, _ = pwmma.ChainSolver(chain, cfg, cms=cms).sweep(freqs)
+    result = pwmma.analyze_energy_coupling(
+        chain, freqs, cfg, excitation_mode=1, cms=cms, show_progress=False)
+    assert result.section_indices == (0, 1)
+    first, last = result.sections[0], result.sections[1]
+    incident = np.zeros_like(first.forward_left)
+    incident[:, 1] = 1
+    np.testing.assert_array_equal(first.forward_left, incident)
+    np.testing.assert_allclose(first.backward_left, s11[:, :, 1], atol=1e-13)
+    np.testing.assert_allclose(last.forward_right, s21[:, :, 1], atol=1e-13)
+    np.testing.assert_array_equal(last.backward_left, 0)
+    np.testing.assert_array_equal(last.backward_right, 0)
+    assert np.all(first.modal_power[:, 0] < 0)  # cross-polarized reflected power
+    np.testing.assert_allclose(first.modal_power[:, :2],
+                               incident[:, :2].real - abs(s11[:, :2, 1])**2, atol=1e-13)
+    np.testing.assert_allclose(last.modal_power[:, :2], abs(s21[:, :2, 1])**2, atol=1e-13)
+    for section in (first, last):
+        np.testing.assert_array_equal(section.evanescent_power, 0)
+        np.testing.assert_allclose(section.power_balance, 1, rtol=0, atol=1e-12)
+
+    result.save_npz(tmp_path / "ports.npz")
+    loaded = pwmma.ChainEnergyCouplingResult.load_npz(tmp_path / "ports.npz")
+    assert loaded.section_indices == (0, 1)
+    np.testing.assert_array_equal(loaded.get_section(0).modal_power, first.modal_power)
+
+
+def test_matched_boundaries_equivalent_to_zero_length_throughs():
+    left = CirWG(r=4.2e-3, l=3e-3, N=16)
+    middle = CirWG(r=5.4e-3, l=1.7e-3, N=24, er=2.1)
+    through = CirWG(r=left.r, l=0, N=left.N)
+    cfg = pwmma.Config(nproc=1, use_gpu=False, use_double_precision=True)
+    freqs = [26e9, 28e9]
+    actual = pwmma.analyze_energy_coupling(
+        pwmma.Chain([left, middle], sym=True), freqs, cfg, show_progress=False)
+    reference = pwmma.analyze_energy_coupling(
+        pwmma.Chain([through, left, middle, left, through]), freqs, cfg,
+        sections=[1, 2, 3], show_progress=False)
+    assert actual.section_indices == (0, 1, 2)
+    for i in actual.section_indices:
+        section = actual.get_section(i)
+        expected = reference.get_section(i + 1)
+        for attr in ("forward_left", "backward_left", "forward_right", "backward_right",
+                     "modal_power"):
+            np.testing.assert_allclose(getattr(section, attr), getattr(expected, attr), atol=1e-12)
 
 
 @pytest.fixture(scope="module")

@@ -306,8 +306,6 @@ def compute_payload(form: dict, progress_callback, status_callback=None):
     sweep = form.get("sweep", "uniform")
     do_spars, do_energy = compute_selection(compute)
     try:
-        n_phys = len(chain.wgs) + (len(chain.wgs) - 1 if chain.sym else 0)
-        sections = list(range(1, n_phys - 1)) or None
         if status_callback:
             status_callback("cm")
         cms = adapter.compute_cms(chain, cfg)
@@ -332,7 +330,7 @@ def compute_payload(form: dict, progress_callback, status_callback=None):
                     status_callback("sweep")
                 grid = np.sort(spars_model["s11"]["F"])
                 result = adapter.run_energy(
-                    chain, grid, cfg, sections=sections, cms=cms,
+                    chain, grid, cfg, sections=None, cms=cms,
                     progress_callback=lambda d, _t: progress_callback(d, len(grid)))
                 # dense smoothed per-mode curves (post-processing, no solves);
                 # reuse the "solving" phase word while the fits run
@@ -350,7 +348,7 @@ def compute_payload(form: dict, progress_callback, status_callback=None):
             done = 0
             if do_energy:
                 result = adapter.run_energy(
-                    chain, freqs, cfg, sections=sections, cms=cms,
+                    chain, freqs, cfg, sections=None, cms=cms,
                     progress_callback=lambda d, _t: progress_callback(d, total))
                 done = n
             if do_spars:
@@ -658,7 +656,11 @@ def register_plot_callbacks(app):
         if not data:
             return [], None
         idx = data["section_indices"]
-        return [{"label": str(i), "value": i} for i in idx], (idx[len(idx) // 2] if idx else None)
+        if not idx:
+            return [], None
+        labels = {idx[0]: f"{idx[0]} · input", idx[-1]: f"{idx[-1]} · output"}
+        options = [{"label": labels.get(i, str(i)), "value": i} for i in idx]
+        return options, idx[len(idx) // 2]
 
     @app.callback(Output("spars-out-modes", "options"), Output("spars-in-modes", "options"),
                   Output("spars-out-modes", "disabled"), Output("spars-in-modes", "disabled"),

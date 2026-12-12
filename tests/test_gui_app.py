@@ -75,7 +75,7 @@ def test_run_analysis_core_produces_result_payload():
     progress = []
     payload, error = compute_payload(form, lambda d, t: progress.append((d, t)))
     assert error is None
-    assert payload["section_indices"] == [1, 2, 3]
+    assert payload["section_indices"] == [0, 1, 2, 3, 4]
     assert progress and progress[-1] == (6, 6)  # energy sweep (3) + S-param sweep (3)
 
 
@@ -488,6 +488,20 @@ def test_compute_payload_spars_only_skips_energy():
     assert payload["section_indices"] == []
     assert payload["compute"] == "spars"
     assert progress[-1] == (3, 3)  # a single sweep, not 2 * n
+
+
+def test_compute_payload_both_for_two_misaligned_guides():
+    from pwmma.gui.callbacks import compute_payload
+
+    guide = {"kind": "cir", "r": 4.2, "l": 5.0, "N": 24, "er": "1", "sigma": "inf"}
+    form = _small_chain_form("both")
+    form.update(rows=[guide, dict(guide, x0=0.5, y0=1.0)], sym=False, f_start=25, f_stop=27)
+    payload, error = compute_payload(form, lambda d, t: None)
+    assert error is None
+    assert payload["compute"] == "both"
+    assert payload["section_indices"] == [0, 1]
+    assert payload["spars"]["s11"].shape == (3, 24, 24)
+    assert payload["result"].max_power_balance_error() < 1e-5
 
 
 def test_compute_payload_energy_only_skips_spars():

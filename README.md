@@ -73,7 +73,7 @@ s11, s12, s21, s22 = pwmma.calc_spars_of_wgchain(chain, freqs, config)
 # Each is a (n_freqs, N1, N1) array of complex mode coupling coefficients.
 # s11[i] = S11 matrix at freqs[i], etc.
 
-# Analyze modal net-power contributions on internal sections
+# Analyze modal net-power contributions in the dielectric section
 analysis = pwmma.analyze_energy_coupling(chain, freqs, config, sections=2)
 section = analysis.sections[2]
 # section.modal_power.shape == (n_freqs, chain.wgs[2].N) for non-symmetric chains.
@@ -108,6 +108,7 @@ joint = pwmma.Chain([left, right])
 cfg = pwmma.Config(use_gpu=False, use_double_precision=True)
 cms = [pwmma.get_coupling_matrix(t, cfg) for t in joint.transitions]
 s11, s12, s21, s22 = pwmma.ChainSolver(joint, cfg, cms=cms).smatrix_at(26e9)
+energy = pwmma.analyze_energy_coupling(joint, [26e9], cfg, cms=cms)
 ```
 
 For partial circular overlap, `get_coupling_matrix` returns
@@ -122,7 +123,7 @@ limits and recompute their matrices when using an older cache.
 
 ## Energy coupling analysis
 
-`analyze_energy_coupling(...)` recovers the modal net-power contribution on one or more internal
+`analyze_energy_coupling(...)` recovers the modal net-power contribution on one or more physical
 waveguide sections of a chain. It is intended for inspecting which propagating and evanescent
 modes participate in energy transfer inside a multi-section window structure.
 
@@ -142,11 +143,18 @@ is analyzed as the physical chain:
 [rwg, cwg, dsk, cwg, rwg]
 ```
 
-so the valid internal sections are:
+With `sections=None` the analysis covers all five sections, including the
+matched input and output planes. The GUI uses the same indices.
 
+- `0`: input rectangular guide
 - `1`: left circular guide
 - `2`: dielectric window
 - `3`: right circular guide
+- `4`: output rectangular guide
+
+For a two-guide chain, indices `0` and `1` are the input and output guides.
+At the input, reflected power in other propagating modes contributes negative
+net power. Use the heatmap or a linear scale to see its sign.
 
 ### Result objects
 
@@ -245,7 +253,7 @@ logging.basicConfig(format='%(name)s [%(levelname)s] %(message)s')
 | Symbol | Description |
 |--------|-------------|
 | `calc_spars_of_wgchain(chain, freqs, config, show_progress=True)` | Compute S-parameters for a waveguide chain across a frequency sweep |
-| `analyze_energy_coupling(chain, freqs, config, sections=None, excitation_mode=0, show_progress=True)` | Recover per-mode net-power contributions on one or more internal waveguide sections |
+| `analyze_energy_coupling(chain, freqs, config, sections=None, excitation_mode=0, show_progress=True)` | Recover per-mode net-power contributions on physical waveguide sections |
 | `plot_section_energy_coupling(section, ...)` | Plot propagating/evanescent modal contributions for one section |
 | `plot_chain_energy_overview(result, ...)` | Compare total propagating/evanescent power and balance error across sections |
 | `save_figure(fig, path, dpi=160)` | Save a matplotlib figure and create parent directories if needed |

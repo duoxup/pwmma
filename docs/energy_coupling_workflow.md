@@ -72,7 +72,10 @@ result = pwmma.analyze_energy_coupling(
 
 Section indices use **physical** numbering.  For `[rwg, cwg, dsk]` with
 `sym=True`, the expanded chain has 5 segments and index 2 is the dielectric
-disk cross-section.
+disk cross-section. Indices 0 and 4 select the input and output guides.
+Omit `sections` to analyze every physical guide. In a two-guide chain the
+input and output are sections 0 and 1. The matched boundary conditions at
+the external planes add no length or extra section indices.
 
 ## Step 5: Inspect the Results
 
@@ -90,7 +93,7 @@ print(f"Power balance error: {section.max_power_balance_error():.2e}")
 |----------------------------|------------------|-------------|
 | `modal_power`              | `(n_freq, n_mode)` | Per-mode net power |
 | `reflection_power`         | `(n_freq,)`        | \|S11[exc,exc]\|² (single-mode reflection) |
-| `total_reflected_power`    | `(n_freq,)`        | Σ\|S11[:,exc]\|² (total reflection) |
+| `total_reflected_power`    | `(n_freq,)`        | Total reflection into propagating port modes for a propagating excitation |
 | `total_propagating_power`  | `(n_freq,)`        | Summed propagating-mode power |
 | `total_evanescent_power`   | `(n_freq,)`        | Summed evanescent-mode power |
 | `power_balance`            | `(n_freq,)`        | Power conservation check (≈ 1 for lossless) |

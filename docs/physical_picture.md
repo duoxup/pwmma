@@ -65,10 +65,9 @@ The squared magnitudes $|S_{11}[k,e]|^2$ and $|S_{21}[k,e]|^2$ represent
 **power fractions** (under the normalisation used in `pwmma`, where modes
 carry unit power when $|a|=1$).
 
-## 5. Internal Field Reconstruction
+## 5. Field Reconstruction
 
-To obtain the mode amplitudes at an *internal* cross-section (rather than at
-the external ports), the chain is conceptually split into left and right
+To obtain the mode amplitudes in an internal section, split the chain into left and right
 sub-chains at the section of interest, each represented by a cascaded GSM.
 
 Let the left sub-chain (from the input reference plane to the section) have
@@ -76,12 +75,13 @@ GSM blocks $L_{11}, L_{12}, L_{21}, L_{22}$, and the right sub-chain (from the
 section onward) have blocks $R_{11}, R_{12}, R_{21}, R_{22}$.  Denote the
 section's own one-way propagation matrix as $P = \operatorname{diag}(e^{-\gamma_m l})$.
 
-With excitation by mode $e$ from the left, the forward wave amplitude entering
+With unit excitation in mode $e$ at the external input, the forward wave amplitude entering
 the section from the left, $a_{\text{fwd\_left}}$, satisfies the linear system:
 
-$$(I - L_{22} \tilde{R}_{11}) \, a_{\text{fwd\_left}} = L_{21}[:, e]$$
+$$(I - L_{22} \tilde{R}_{11}) \, a_{\text{fwd\_left}} = L_{21}[:, e]\,p_{\text{in},e}$$
 
-where $\tilde{R}_{11} = P \, R_{11} \, P$ folds the section's propagation into
+Here $p_{\text{in},e}$ propagates the incident wave to the first junction,
+and $\tilde{R}_{11} = P \, R_{11} \, P$ folds the section's propagation into
 the right-side reflection block.  Solving this system yields $a_{\text{fwd\_left}}$,
 from which the remaining amplitudes follow directly:
 
@@ -101,9 +101,13 @@ $$(I - L_{22}\tilde{R}_{11})^{-1} = I + L_{22}\tilde{R}_{11} + (L_{22}\tilde{R}_
 
 converges, each term representing one additional round trip within the section.
 
-This reconstruction is repeated at every frequency point and every internal
-cross-section of interest, yielding the complete set of $a^{+}$ and $a^{-}$
-needed for the per-mode power calculation in Section 6.
+At each external plane a zero-length matched through has $S_{11}=S_{22}=0$
+and $S_{12}=S_{21}=I$ in the local port basis. At the input the incident
+vector is the unit vector for mode $e$, and the returning wave is the
+column $S_{11}[:,e]$ of the full chain. At the output the transmitted wave
+is $S_{21}[:,e]$ and the incoming wave is zero. Propagating waves from the
+junctions to these reference planes avoids division by the exponentially
+small propagation factors of high-order evanescent modes.
 
 ## 6. Modal Power Decomposition
 
@@ -172,20 +176,19 @@ coupling.
 For a lossless junction excited by a single incident mode $e$, energy
 conservation requires:
 
-$$\underbrace{\sum_k |S_{11}[k,e]|^2}_{\text{total reflection}} \; + \; \underbrace{\sum_k |S_{21}[k,e]|^2}_{\text{total transmission}} = 1$$
+$$\underbrace{\sum_{k\in\mathrm{prop}(1)} |S_{11}[k,e]|^2}_{\text{total reflection}} \; + \; \underbrace{\sum_{k\in\mathrm{prop}(2)} |S_{21}[k,e]|^2}_{\text{total transmission}} = 1$$
 
 In the `SectionEnergyCoupling` dataclass this is computed as:
 
 $$P_{\text{balance}} = P_{\text{reflected}} + P_{\text{propagating}} + P_{\text{evanescent}}$$
 
-where $P_{\text{reflected}}$ uses $\sum|S_{11}[:,e]|^2$ (all reflected modes,
-not just the excitation mode) to correctly account for mode conversion at the
-input:
+The reflected power includes all propagating input-port modes. At the input,
+each outgoing evanescent mode carries zero real power on its own.
 
 | Field | Expression |
 |-------|-----------|
 | `reflection_power` | $|S_{11}[e,e]|^2$ |
-| `total_reflected_power` | $\sum_k |S_{11}[k,e]|^2$ |
+| `total_reflected_power` | $\sum_{k\in\mathrm{prop}(1)} |S_{11}[k,e]|^2$ |
 | `total_propagating_power` | $\sum_{m \in \text{prop}} P_m$ |
 | `total_evanescent_power` | $\sum_{m \in \text{evan}} P_m$ |
 | `power_balance` | $P_{\text{reflected}} + P_{\text{prop}} + P_{\text{evan}} \approx 1$ |
@@ -196,7 +199,8 @@ A deviation of `power_balance` from 1 indicates numerical truncation error
 **Note on cutoff excitation:** When the excitation mode itself is below
 cutoff, power balance does not hold in the conventional sense because the
 incident "power" in a cutoff mode is not well-defined in the
-power-normalised S-parameter formulation.  This is physically expected.
+power-normalised S-parameter formulation. For these excitations the stored
+reflection total retains the all-mode squared-amplitude sum as a diagnostic.
 
 ## 8. Energy Coupling Analysis
 

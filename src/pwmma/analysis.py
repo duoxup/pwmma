@@ -22,11 +22,7 @@ from .coupling_matrix import get_coupling_matrix, prepare_couplings
 from .gpu import get_array_backend
 from .inputs import Chain
 from .numerics.cm_lens import ApertureProjections, Coupling
-from .numerics.gsm import (
-    apply_propagation_factors_to_smatrix,
-    calc_transition_scattering_matrix,
-    cascade_generalized_scattering_matrice,
-)
+from .numerics.gsm import calc_transition_scattering_matrix, cascade_generalized_scattering_matrice
 from .spar_model import SparModel, fit_spar_model
 
 logger = logging.getLogger(__name__)
@@ -46,7 +42,7 @@ class SectionEnergyCoupling:
     Parameters
     ----------
     section_index:
-        Physical-chain index of the analyzed internal section.
+        Physical-chain index of the analyzed section, including the two port sections.
     freqs:
         Frequency array in Hz.
     mode_ids:
@@ -58,18 +54,19 @@ class SectionEnergyCoupling:
         Boolean masks indicating whether a mode is propagating or evanescent at each
         frequency point.
     forward_left, backward_left, forward_right, backward_right:
-        Recovered modal wave coefficients on the left and right faces of the section.
+        Modal waves on each face for unit excitation at the external input plane.
     reflection_power:
         Reflected power of the input excitation mode at the chain input plane.
         This is the power reflected back into the same mode: ``|S11[e, e]|²``
         where ``e = excitation_mode``.
     total_reflected_power:
-        Total reflected power at the chain input plane summed over all output
-        modes: ``Σₖ |S11[k, excitation_mode]|²``.  Equal to or larger than
-        ``reflection_power`` when mode conversion at the input is present.
+        For a propagating excitation, the sum of squared reflection amplitudes
+        over propagating input-port modes. For a below-cutoff excitation the
+        historical all-mode amplitude sum is reported as a diagnostic.
     transmission_power:
         Transmitted power of the excitation mode at the chain output plane:
-        ``|S21[e, e]|²`` where ``e = excitation_mode``.
+        ``|S21[e, e]|²`` where ``e = excitation_mode``, or zero if that output
+        index is outside the retained mode set.
     s11_complex:
         Complex ``S11[e, e]`` of the (lossless) analysis chain at each frequency.
         Unlike the main lossy S-parameter sweep, this shares its resonance poles
@@ -247,7 +244,7 @@ class ChainEnergyCouplingResult:
     freqs:
         Frequency array in Hz.
     section_indices:
-        Tuple of analyzed internal section indices. These use the physical-chain
+        Tuple of analyzed section indices. These use the physical-chain
         indexing convention.
     sections:
         Mapping from physical section index to :class:`SectionEnergyCoupling`.
@@ -440,12 +437,9 @@ def _normalize_section_indices(
     n_wgs: int,
     sections: int | Sequence[int] | None,
 ) -> tuple[int, ...]:
-    valid = set(range(1, n_wgs - 1))
-    if not valid:
-        raise ValueError("Energy coupling analysis requires at least one internal waveguide section.")
-
+    valid = range(n_wgs)
     if sections is None:
-        return tuple(sorted(valid))
+        return tuple(valid)
 
     if isinstance(sections, (int, np.integer)):
         requested = (int(sections),)
@@ -458,7 +452,7 @@ def _normalize_section_indices(
     unknown = [idx for idx in requested if idx not in valid]
     if unknown:
         raise ValueError(
-            f"Section indices must be internal waveguide indices in [1, {n_wgs - 2}], got {unknown}."
+            f"Section indices must be physical waveguide indices in [0, {n_wgs - 1}], got {unknown}."
         )
 
     return tuple(sorted(dict.fromkeys(requested)))
@@ -470,19 +464,8 @@ def _to_numpy(array, cnp):
     return array.get()
 
 
-def _calc_total_scattering(prefix_last, p_left, p_right, *, cnp):
-    return apply_propagation_factors_to_smatrix(
-        prefix_last[0],
-        prefix_last[1],
-        prefix_last[2],
-        prefix_last[3],
-        p_left,
-        p_right,
-        cnp=cnp,
-    )
-
-
-def _solve_section_response(left_s, right_s, p_sec, excitation_mode, *, cnp):
+def _solve_section_response(left_s, right_s, p_sec, excitation_mode, input_factor, *, cnp):
+    """Solve for waves entering an internal section from its two neighbors."""
     _, _, l21, l22 = left_s
     r11, _, _, _ = right_s
 
@@ -490,13 +473,10 @@ def _solve_section_response(left_s, right_s, p_sec, excitation_mode, *, cnp):
     r11_pp = (p_sec[:, None] * r11) * p_sec[None, :]
     mat = cnp.eye(p_sec.shape[0], dtype=l22.dtype) - l22 @ r11_pp
 
-    rhs = l21[:, excitation_mode]
+    rhs = l21[:, excitation_mode] * input_factor
     forward_left = cnp.linalg.solve(mat, rhs)
-    forward_right = p_sec * forward_left
-    backward_right = r11 @ forward_right
-    backward_left = p_sec * backward_right
-
-    return forward_left, backward_left, forward_right, backward_right
+    backward_right = r11 @ (p_sec * forward_left)
+    return forward_left, backward_right
 
 
 def _propagating_mask(wg, freqs):
@@ -522,13 +502,11 @@ def _calc_modal_power(forward_left, backward_left, backward_right, z_sec, prop_m
         cnp.abs(forward_left[prop_mask]) ** 2 - cnp.abs(backward_right[prop_mask]) ** 2
     ).real
 
-    # P = Im(S · sign(Im(Z))) where S = (a⁺ + a⁻)(a⁺ - a⁻)*.
-    # sign(Im(Z)) encodes the TE (+1) vs TM (-1) impedance sign,
-    # equivalent to √Z/√Z* = j in the full V·I* derivation.
-    S = (forward_left[evan_mask] + backward_left[evan_mask]) * \
-        (forward_left[evan_mask] - backward_left[evan_mask]).conj()
+    # Im[(a⁺ + a⁻)(a⁺ - a⁻)*] = 2 Im[a⁻ (a⁺)*]. The cross term is
+    # exactly zero for a lone evanescent wave at a matched boundary.
+    cross = backward_left[evan_mask] * forward_left[evan_mask].conj()
     sign_imz = cnp.sign(cnp.imag(z_sec[evan_mask]))
-    modal_power[evan_mask] = cnp.imag(S * sign_imz)
+    modal_power[evan_mask] = 2 * cnp.imag(cross) * sign_imz
 
     return modal_power, prop_mask, evan_mask
 
@@ -545,7 +523,7 @@ def analyze_energy_coupling(
     cms: Sequence[Coupling] | None = None,
 ) -> ChainEnergyCouplingResult:
     """
-    Analyze modal net-power contributions on internal sections of a waveguide chain.
+    Analyze modal net power with a matched source and load at the external planes.
 
     This is a lossless theoretical tool: loss is stripped from the waveguides
     (the real part of the permittivity and perfectly conducting walls are used)
@@ -566,8 +544,8 @@ def analyze_energy_coupling(
     config:
         Numerical configuration object.
     sections:
-        Internal physical-chain section index or indices to analyze. If omitted, all
-        internal sections are analyzed.
+        Physical-chain section index or indices to analyze. If omitted, all
+        sections are analyzed, including the input and output guides.
     excitation_mode:
         Input-port mode index used as the incident excitation.
     show_progress:
@@ -650,6 +628,7 @@ def analyze_energy_coupling(
     }
 
     freqs_arr = np.asarray(freqs, dtype=float)
+    input_propagating = _propagating_mask(lossless_wgs[0], freqs_arr)
     section_prop_masks = {
         idx: _propagating_mask(lossless_wgs[idx], freqs_arr)
         for idx in section_indices
@@ -704,37 +683,47 @@ def analyze_energy_coupling(
                     cnp=cnp,
                 )
 
-            total_s = _calc_total_scattering(
-                prefix[-1],
-                ps_list[0][idx_f],
-                ps_list[-1][idx_f],
-                cnp=cnp,
-            )
-            s11_full = total_s[0]
-            s21_full = total_s[2]
-            reflection_power = cnp.abs(s11_full[excitation_mode, excitation_mode]) ** 2
-            total_reflected_power = cnp.sum(cnp.abs(s11_full[:, excitation_mode]) ** 2)
-            transmission_power = cnp.abs(s21_full[excitation_mode, excitation_mode]) ** 2
+            # prefix[-1] spans the first to last junction. Apply the input
+            # propagation once, keeping the waves at the two inner faces.
+            p_in = ps_list[0][idx_f]
+            input_factor = p_in[excitation_mode]
+            returning = prefix[-1][0][:, excitation_mode] * input_factor
+            outgoing = prefix[-1][2][:, excitation_mode] * input_factor
+            reflected = p_in * returning
+            s11 = reflected[excitation_mode]
+            reflection_power = cnp.abs(s11) ** 2
+            if input_propagating[idx_f, excitation_mode]:
+                # A single outgoing evanescent wave carries zero real power.
+                reflected = reflected[cnp.asarray(input_propagating[idx_f])]
+            total_reflected_power = cnp.sum(cnp.abs(reflected) ** 2)
+            if excitation_mode < len(outgoing):
+                transmitted = ps_list[-1][idx_f, excitation_mode] * outgoing[excitation_mode]
+                transmission_power = cnp.abs(transmitted) ** 2
+            else:
+                transmission_power = cnp.zeros_like(reflection_power)
 
             for section_idx in section_indices:
-                left_s = prefix[section_idx - 1]
-                right_s = suffix[section_idx]
                 p_sec = ps_list[section_idx][idx_f]
                 z_sec = zarr_list[section_idx][idx_f]
                 prop_mask = cnp.asarray(section_prop_masks[section_idx][idx_f])
 
-                (
-                    forward_left,
-                    backward_left,
-                    forward_right,
-                    backward_right,
-                ) = _solve_section_response(
-                    left_s,
-                    right_s,
-                    p_sec,
-                    excitation_mode,
-                    cnp=cnp,
-                )
+                # Matched throughs have S11 = S22 = 0 and S12 = S21 = I.
+                # Their boundary equations need neither a solve nor an inverse
+                # propagation factor, which may overflow for evanescent modes.
+                if section_idx == 0:
+                    forward_left = cnp.zeros_like(p_sec)
+                    forward_left[excitation_mode] = 1
+                    backward_right = returning
+                elif section_idx == len(physical_wgs) - 1:
+                    forward_left = outgoing
+                    backward_right = cnp.zeros_like(p_sec)
+                else:
+                    forward_left, backward_right = _solve_section_response(
+                        prefix[section_idx - 1], suffix[section_idx], p_sec,
+                        excitation_mode, input_factor, cnp=cnp,
+                    )
+                forward_right = p_sec * forward_left
+                backward_left = p_sec * backward_right
                 modal_power, prop_mask, evan_mask = _calc_modal_power(
                     forward_left,
                     backward_left,
@@ -757,8 +746,7 @@ def analyze_energy_coupling(
                 bucket["total_reflected_power"].append(_to_numpy(total_reflected_power, cnp).item())
                 bucket["transmission_power"].append(_to_numpy(transmission_power, cnp).item())
                 bucket["power_balance"].append(_to_numpy(power_balance, cnp).item())
-                bucket["s11_complex"].append(
-                    complex(_to_numpy(s11_full[excitation_mode, excitation_mode], cnp).item()))
+                bucket["s11_complex"].append(complex(_to_numpy(s11, cnp).item()))
 
             if progress_callback is not None:
                 progress_callback(idx_f + 1, len(freqs))

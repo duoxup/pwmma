@@ -138,6 +138,7 @@ def test_unequal_lens_chain_reversal_and_energy(tmp_path):
     section = pwmma.analyze_energy_coupling(
         half, freqs, cfg, cms=[cached], sections=1, show_progress=False).sections[1]
     np.testing.assert_allclose(section.s11_complex, sweep[0][:, 0, 0], atol=1e-12)
+    np.testing.assert_allclose(section.power_balance, 1, atol=1e-12, rtol=0)
     probes = pwmma.cutoff_probe_frequencies(half, 25e9, 40e9, cms=[cached])
     np.testing.assert_array_equal(probes, pwmma.cutoff_probe_frequencies(half, 25e9, 40e9))
 
@@ -189,3 +190,4 @@ def test_eccentric_pillbox_against_field_integrals():
         chain, freqs, cfg, sections=2, cms=reference_cms, show_progress=False).sections[2]
     np.testing.assert_allclose(section.modal_power, reference_section.modal_power, atol=1e-11)
     np.testing.assert_allclose(section.s11_complex, reference[0][:, 0, 0], atol=1e-11)
+    np.testing.assert_allclose(section.power_balance, 1, atol=1e-11, rtol=0)
