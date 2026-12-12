@@ -13,8 +13,9 @@ from typing import Iterable, Tuple, Union
 import numpy as np
 
 from ..inputs import Transition
-from ..utils import center_offset, judge_cross_section_containment
+from ..utils import PARTIAL_CIRCULAR_OVERLAP, center_offset, judge_cross_section_containment
 from . import cm_cc, cm_cr, cm_rc, cm_rr
+from .cm_lens import Coupling, lens_projections
 
 WGTransition = Transition
 
@@ -355,13 +356,14 @@ def _calc_coupling_matrix_vectorized(wgt: WGTransition):
     return kernel(wg1, wg2, m1, m2)
 
 
-def calc_coupling_matrix(wgt: WGTransition):
-    """Coupling matrix over the smaller aperture (precondition wg1 < wg2).
+def calc_coupling_matrix(wgt: WGTransition) -> Coupling:
+    """Coupling over the contained first port or projections onto a shared lens.
 
-    All four junction families (rec-rec, cir-cir, cir-rec, rec-cir) run
-    vectorized and in-process; cap BLAS threads at the caller if desired
-    (get_coupling_matrix wraps this in ``threadpool_limits(config.nproc)``)."""
+    For partial circular overlap, both projections are in chain order.
+    """
     geometry = judge_cross_section_containment(wgt)
+    if geometry == PARTIAL_CIRCULAR_OVERLAP:
+        return lens_projections(wgt.wg1, wgt.wg2)
     if geometry == 2:
         raise ValueError("calc_coupling_matrix requires wg1 to be the contained aperture.")
     return _calc_coupling_matrix_vectorized(wgt)

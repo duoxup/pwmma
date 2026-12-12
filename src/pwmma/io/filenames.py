@@ -11,7 +11,7 @@ import re
 from waveguides import WG
 
 from ..inputs import Transition
-from ..utils import center_offset
+from ..utils import PARTIAL_CIRCULAR_OVERLAP, center_offset, judge_cross_section_containment
 
 WGTransition = Transition
 
@@ -63,6 +63,12 @@ def transition_cross_keys(wgt: WGTransition):
     if small.cross_tag == "rec":
         # Rectangular aperture integrals now use continuous sinc limits.
         aperture += '_v2'
+    if small.cross_tag == large.cross_tag == "cir" and (
+        judge_cross_section_containment(wgt) == PARTIAL_CIRCULAR_OVERLAP
+    ):
+        # The aperture order and quadrature depend on both truncations.
+        # Separate cache groups prevent leading-submatrix reuse and pruning.
+        aperture += f"_lens_v1_p{small.N}x{large.N}"
     if dx or dy:
         # Store signed displacements in metres, at float precision.
         aperture += f'_dx{float(dx) or 0.0}_dy{float(dy) or 0.0}'

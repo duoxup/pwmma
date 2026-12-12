@@ -5,8 +5,8 @@ import pytest
 from waveguides import CirWG, RecWG
 
 import pwmma
-from pwmma.numerics import calc_coupling_matrix
-from pwmma.utils import judge_cross_section_containment
+from pwmma.numerics import ApertureProjections, calc_coupling_matrix, lens_projections
+from pwmma.utils import PARTIAL_CIRCULAR_OVERLAP, judge_cross_section_containment
 
 
 def _field_overlap(small, large):
@@ -67,10 +67,19 @@ def test_tangent_then_partial_overlap(small, large):
     assert judge_cross_section_containment(t) == 1
     assert judge_cross_section_containment(t.swap()) == 2
     small.x0 += 1e-6
+    if small.cross_tag == large.cross_tag == "cir":
+        assert judge_cross_section_containment(t) == PARTIAL_CIRCULAR_OVERLAP
+        assert isinstance(calc_coupling_matrix(t), ApertureProjections)
+        return
     with pytest.raises(ValueError, match="fully contains"):
         calc_coupling_matrix(t)
     with pytest.raises(ValueError, match="fully contains"):
         pwmma.get_coupling_matrix(t, pwmma.Config())
+
+
+def test_shifted_equal_radii_do_not_select_identity():
+    t = pwmma.Transition(CirWG(r=1, x0=1e-17), CirWG(r=1))
+    assert isinstance(pwmma.get_coupling_matrix(t, pwmma.Config()), ApertureProjections)
 
 
 @pytest.mark.parametrize("separation", [3, 3.1])
@@ -78,6 +87,71 @@ def test_circles_must_have_an_open_aperture(separation):
     t = pwmma.Transition(CirWG(r=1), CirWG(r=2, x0=separation))
     with pytest.raises(ValueError, match="no open common aperture"):
         pwmma.get_coupling_matrix(t, pwmma.Config())
+
+
+def test_lens_internal_tangency_limit_matches_contained_projection():
+    small = CirWG(r=1, N=16)
+    large = CirWG(r=2, N=32, x0=0.6, y0=0.8)
+    p = lens_projections(small, large, small.N, 28, 64)
+    np.testing.assert_allclose(p.left, np.eye(small.N), atol=1e-12)
+    exact = calc_coupling_matrix(pwmma.Transition(small, large))
+    np.testing.assert_allclose(p.right.T, exact, atol=1e-10)
+
+
+def test_misaligned_equal_bores_against_cst():
+    # Both TE11 polarizations at the input reference plane, 5 mm from the joint.
+    left = CirWG(r=4.2e-3, l=5e-3, N=96, sigma=np.inf)
+    right = CirWG(r=4.2e-3, l=5e-3, N=96, sigma=np.inf, y0=1e-3)
+    cfg = pwmma.Config(nproc=1, use_gpu=False, use_double_precision=True)
+    solver = pwmma.ChainSolver(pwmma.Chain([left, right]), cfg)
+    s11, s12, s21, _ = solver.smatrix_at(26e9)
+    cst = [0.005077446 - 0.145051664j, 0.007227738 + 0.048023402j]
+    np.testing.assert_allclose(s11.diagonal()[:2], cst, atol=0.002, rtol=0)
+    np.testing.assert_allclose(s12, s21.T, atol=1e-12)
+    power = (abs(s11[:2, :2])**2 + abs(s21[:2, :2])**2).sum(axis=0)
+    np.testing.assert_allclose(power, 1, atol=1e-12, rtol=0)
+
+
+def test_unequal_lens_chain_reversal_and_energy(tmp_path):
+    left = CirWG(r=4.2e-3, N=24, l=2e-3, sigma=np.inf, x0=0.2e-3)
+    right = CirWG(r=4.6e-3, N=32, l=1e-3, sigma=np.inf, x0=-0.4e-3, y0=0.5e-3)
+    cfg = pwmma.Config(nproc=1, use_gpu=False, use_double_precision=True,
+                       cm_cache_dir=str(tmp_path), save_cm_to_cache=True, try_read_cm_from_cache=True)
+    t = pwmma.Transition(left, right)
+    forward = pwmma.get_coupling_matrix(t, cfg)
+    reverse = pwmma.get_coupling_matrix(t.swap(), cfg)
+    np.testing.assert_allclose(forward.left, reverse.right, atol=1e-12)
+    np.testing.assert_allclose(forward.right, reverse.left, atol=1e-12)
+    cached = pwmma.get_coupling_matrix(t, cfg)
+    for actual, expected in zip(cached, forward):
+        np.testing.assert_array_equal(actual, expected)
+    with pytest.raises(ValueError, match="two aperture projections"):
+        pwmma.ChainSolver(pwmma.Chain([left, right]), cfg, cms=[np.eye(left.N, right.N)])
+
+    half = pwmma.Chain([left, right], sym=True)
+    whole = pwmma.Chain([left, right, left])
+    freqs = np.array([25e9, 26e9])
+    sweep = pwmma.calc_spars_of_wgchain(half, freqs, cfg, cms=[cached], show_progress=False)
+    explicit = pwmma.ChainSolver(whole, cfg).sweep(freqs)
+    for actual, expected in zip(sweep, explicit):
+        np.testing.assert_allclose(actual, expected, atol=1e-12)
+    section = pwmma.analyze_energy_coupling(
+        half, freqs, cfg, cms=[cached], sections=1, show_progress=False).sections[1]
+    np.testing.assert_allclose(section.s11_complex, sweep[0][:, 0, 0], atol=1e-12)
+    probes = pwmma.cutoff_probe_frequencies(half, 25e9, 40e9, cms=[cached])
+    np.testing.assert_array_equal(probes, pwmma.cutoff_probe_frequencies(half, 25e9, 40e9))
+
+
+def test_lens_cache_uses_both_truncations(tmp_path):
+    cfg = pwmma.Config(cm_cache_dir=str(tmp_path), save_cm_to_cache=True,
+                       try_read_cm_from_cache=True)
+    for n in (32, 16):
+        t = pwmma.Transition(CirWG(r=1, N=n), CirWG(r=1, N=32, x0=0.25))
+        actual = pwmma.get_coupling_matrix(t, cfg)
+        expected = calc_coupling_matrix(t)
+        for a, b in zip(actual, expected):
+            np.testing.assert_allclose(a, b, atol=1e-12)
+    assert pwmma.prune_coupling_matrix_cache(str(tmp_path))["kept"] == 2
 
 
 def test_offset_cache_discriminates_direction_and_supports_slicing(tmp_path):

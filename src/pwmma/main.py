@@ -13,6 +13,7 @@ import numpy as np
 
 from .config import Config
 from .inputs import Chain
+from .numerics.cm_lens import Coupling
 from .solver import ChainSolver
 
 
@@ -22,7 +23,7 @@ def calc_spars_of_wgchain(wgchain: 'Chain',
                           config: 'Config',
                           show_progress: bool = True,
                           progress_callback: Callable[[int, int], None] | None = None,
-                          cms: Sequence[np.ndarray] | None = None,
+                          cms: Sequence[Coupling] | None = None,
                           ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """S-parameters of a chain over a frequency sweep.
 

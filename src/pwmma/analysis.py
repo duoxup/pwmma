@@ -6,30 +6,28 @@ Modal energy-coupling analysis utilities for waveguide chains.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 import logging
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable, Sequence
 
 import numpy as np
-from threadpoolctl import threadpool_limits
-
 import waveguides.heavy_computation as hc
+from threadpoolctl import threadpool_limits
 from waveguides import WG
 from waveguides.core import C_LIGHT
 
 from .config import Config
-from .coupling_matrix import get_coupling_matrix
+from .coupling_matrix import get_coupling_matrix, prepare_couplings
 from .gpu import get_array_backend
 from .inputs import Chain
-from .spar_model import SparModel, fit_spar_model
-from .utils import judge_cross_section_containment
+from .numerics.cm_lens import ApertureProjections, Coupling
 from .numerics.gsm import (
     apply_propagation_factors_to_smatrix,
     calc_transition_scattering_matrix,
     cascade_generalized_scattering_matrice,
 )
-
+from .spar_model import SparModel, fit_spar_model
 
 logger = logging.getLogger(__name__)
 
@@ -544,7 +542,7 @@ def analyze_energy_coupling(
     excitation_mode: int = 0,
     show_progress: bool = True,
     progress_callback: Callable[[int, int], None] | None = None,
-    cms: Sequence[np.ndarray] | None = None,
+    cms: Sequence[Coupling] | None = None,
 ) -> ChainEnergyCouplingResult:
     """
     Analyze modal net-power contributions on internal sections of a waveguide chain.
@@ -629,16 +627,9 @@ def analyze_energy_coupling(
         ]
 
     if cms is None:
-        cms = [cnp.asarray(get_coupling_matrix(wgt, config), dtype=dtype)
-               for wgt in base_transitions]
-    else:
-        cms = [cnp.asarray(c, dtype=dtype) for c in cms]
-
-    # A contraction (wg1 larger than wg2) needs orientation-aware assembly; this
-    # is orthogonal to the sym ``reverse_blocks`` port swap, which only mirrors
-    # already-correct base transitions onto the second half of a sym chain.
-    base_is_contraction = [judge_cross_section_containment(wgt) == 2
-                           for wgt in base_transitions]
+        cms = [get_coupling_matrix(wgt, config) for wgt in base_transitions]
+    cms, base_is_contraction = prepare_couplings(
+        base_transitions, cms, cnp=cnp, dtype=dtype)
 
     per_section = {
         idx: {
@@ -812,7 +803,7 @@ def cutoff_probe_frequencies(
     f0: float,
     f1: float,
     *,
-    cms: Sequence[np.ndarray] | None = None,
+    cms: Sequence[Coupling] | None = None,
     excitation_mode: int = 0,
     offsets: Sequence[float] = (1e-3, 3e-3, 6e-3, 12e-3),
     reach_rtol: float = 1e-8,
@@ -855,6 +846,10 @@ def cutoff_probe_frequencies(
         v = np.zeros(physical_wgs[0].N)
         v[excitation_mode] = 1.0
         for j, (base_idx, reverse_blocks) in enumerate(transition_specs):
+            if isinstance(cms[base_idx], ApertureProjections):
+                # The aperture solve mixes basis functions at each frequency.
+                # Keep all downstream cutoffs rather than pruning from |CM|.
+                break
             M = np.abs(np.asarray(cms[base_idx]))
             n_next = physical_wgs[j + 1].N
             if M.shape == (n_next, v.size) and (M.shape[0] != M.shape[1] or not reverse_blocks):
@@ -905,7 +900,7 @@ def adaptive_seed_frequencies(
     f0: float,
     f1: float,
     *,
-    cms: Sequence[np.ndarray] | None = None,
+    cms: Sequence[Coupling] | None = None,
     n_uniform: int = 129,
     **probe_kw,
 ) -> np.ndarray:

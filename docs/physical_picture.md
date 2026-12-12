@@ -33,6 +33,9 @@ all inter-modal coupling.
 
 From $C_{ij}$, the GSM is constructed via a linear solve that enforces the
 power-normalised continuity conditions (see `numerics/gsm.py`).
+For two partially overlapping circular guides, each port is projected onto
+the same tangential field basis on the lens-shaped aperture. The two
+projections enter a joint solve for the aperture field.
 
 ## 3. Cascading via the Redheffer Star Product
 

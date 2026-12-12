@@ -9,6 +9,8 @@ import math
 
 from .inputs import Transition
 
+PARTIAL_CIRCULAR_OVERLAP = 3
+
 
 def center_offset(inner, outer) -> tuple[float, float]:
     """Center of inner in the transverse coordinate system of outer (metres)."""
@@ -33,8 +35,9 @@ def judge_cross_section_containment(wgt: Transition) -> int:
       1 -> wg1 is fully inside wg2
       2 -> wg2 is fully inside wg1
       0 -> same size (mutual containment)
+      3 -> two circles share a lens-shaped aperture
     Raise:
-      ValueError for non-nested pairs or circles with no open aperture.
+      ValueError for other non-nested pairs or circles with no open aperture.
 
     Assumptions:
       - wgt has .wg1 and .wg2
@@ -57,7 +60,7 @@ def judge_cross_section_containment(wgt: Transition) -> int:
             return 0 if wg1.r == wg2.r else 1
         if _fits_extent(distance, wg2.r, wg1.r):
             return 2
-        raise ValueError("Neither cross-section fully contains the other.")
+        return PARTIAL_CIRCULAR_OVERLAP
 
     def contains(outer, inner) -> bool:
         if outer.cross_tag == "rec" and inner.cross_tag == "rec":

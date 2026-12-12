@@ -12,8 +12,10 @@ import tempfile
 
 import numpy as np
 
-from . import filenames
 from ..inputs import Transition
+from ..numerics.cm_lens import ApertureProjections, Coupling
+from ..utils import PARTIAL_CIRCULAR_OVERLAP, judge_cross_section_containment
+from . import filenames
 
 WGTransition = Transition
 
@@ -39,7 +41,10 @@ def read_coupling_matrix_from_cache(wgt: WGTransition,
     # exact-match fast path: avoids scanning a possibly large directory
     exact = os.path.join(cm_cache_dir, filenames.coupling_matrix_from_wgt(wgt))
     if os.path.isfile(exact):
-        return np.load(exact, mmap_mode="r")
+        array = np.load(exact, mmap_mode="r")
+        if judge_cross_section_containment(wgt) == PARTIAL_CIRCULAR_OVERLAP:
+            return ApertureProjections(array[:n1], array[n1:])
+        return array
 
     if not os.path.isdir(cm_cache_dir):
         raise FileNotFoundError(cm_cache_dir)
@@ -65,7 +70,7 @@ def read_coupling_matrix_from_cache(wgt: WGTransition,
     return np.array(arr[:n1, :n2])  # materialise the sub-block, release the mmap
 
 
-def save_coupling_matrix_to_cache(cm: np.ndarray,
+def save_coupling_matrix_to_cache(cm: Coupling,
                                    wgt: WGTransition,
                                    cm_cache_dir: str):
     """Atomically write *cm* to the cache (append-only; never deletes).
@@ -81,7 +86,8 @@ def save_coupling_matrix_to_cache(cm: np.ndarray,
     fd, tmp = tempfile.mkstemp(prefix=_TMP_PREFIX, dir=cm_cache_dir)
     try:
         with os.fdopen(fd, "wb") as f:
-            np.save(f, np.asarray(cm))
+            # Store both sides of a lens atomically in the same file.
+            np.save(f, np.vstack(cm) if isinstance(cm, ApertureProjections) else np.asarray(cm))
         os.replace(tmp, final)
     except BaseException:
         try:

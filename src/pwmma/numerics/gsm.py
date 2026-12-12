@@ -8,6 +8,8 @@ Created on Sat Jan 17 17:35:17 2026
 
 import numpy as np
 
+from .cm_lens import ApertureProjections
+
 
 def _apply_left_port_propagation_to_SB(SB, p_int, cnp=np):
     """
@@ -171,16 +173,30 @@ def calc_scattering_matrix_sl_elim_s(Csl, zs, zl, *,
     return S_ss, S_sl, S_ls, S_ll
 
 
-# _elim_s has a higher speed than _elim_l because the small side usually has
-# less number of modes
-calc_scattering_matrix = calc_scattering_matrix_sl_elim_s
+def calc_scattering_matrix(Csl, zs, zl, *, cnp, dtype, conjugate_output=True):
+    """Assemble a contained step or a two-sided common aperture."""
+    if not isinstance(Csl, ApertureProjections):
+        return calc_scattering_matrix_sl_elim_s(
+            Csl, zs, zl, cnp=cnp, dtype=dtype, conjugate_output=conjugate_output)
+
+    # Both ports see the same aperture E, extended by zero onto the metal.
+    # Test H continuity against that real basis. Reciprocity requires a
+    # transpose here, including for evanescent modes with imaginary Z.
+    z = cnp.concatenate((zs, zl)).astype(dtype, copy=False)
+    w = cnp.vstack(Csl).astype(dtype, copy=False) / cnp.sqrt(z)[:, None]
+    s = 2 * w @ cnp.linalg.solve(w.T @ w, w.T) - cnp.eye(len(z), dtype=dtype)
+    if conjugate_output:
+        s = s.conj()
+    n = len(zs)
+    return s[:n, :n], s[:n, n:], s[n:, :n], s[n:, n:]
 
 
 def calc_transition_scattering_matrix(cm, zarr1, zarr2, *, is_contraction,
                                       cnp, dtype, conjugate_output=True):
     """Single-transition S-matrix in chain order (port 1 = wg1, port 2 = wg2).
 
-    ``cm`` is the coupling matrix as returned by ``get_coupling_matrix``: its
+    A shared lens already has separate left/right projections in chain order.
+    For contained steps, ``cm`` is the matrix from ``get_coupling_matrix``: its
     rows index wg1 and its columns index wg2. ``calc_scattering_matrix`` is not
     orientation independent — its derivation assumes the rows are the
     small/aperture side (the C->0 limit gives S_ss -> +I but S_ll -> -I, so the
@@ -289,15 +305,4 @@ def cascade_generalized_scattering_matrice(SA, SB, *, p_int=None, cnp=np):
     V = cnp.linalg.solve(I - A22 @ B11, A22 @ B12)
     S22 = B22 + B21 @ V
 
-    return S11, S12, S21, S22    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
+    return S11, S12, S21, S22

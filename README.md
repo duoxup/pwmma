@@ -95,6 +95,27 @@ disk = CirWG(r=5.4e-3, l=0.26e-3, er=9.2, N=800, y0=0.25e-3)
 chain = pwmma.Chain([port, guide, disk], sym=True)
 ```
 
+Two circular guides may also meet at a partially overlapping aperture. Their
+axes must be parallel and the center distance must be less than the sum of
+the radii. The joint is flush, with a PEC wall outside the common opening.
+Junctions involving an axis-aligned rectangle require one section to contain
+the other, allowing internal tangency.
+
+```python
+left = CirWG(r=4.2e-3, l=5e-3, N=513, sigma=np.inf)
+right = CirWG(r=4.2e-3, l=5e-3, N=513, sigma=np.inf, y0=1e-3)
+joint = pwmma.Chain([left, right])
+cfg = pwmma.Config(use_gpu=False, use_double_precision=True)
+cms = [pwmma.get_coupling_matrix(t, cfg) for t in joint.transitions]
+s11, s12, s21, s22 = pwmma.ChainSolver(joint, cfg, cms=cms).smatrix_at(26e9)
+```
+
+For partial circular overlap, `get_coupling_matrix` returns
+`ApertureProjections(left, right)` in chain order. The solver reuses these
+projections across frequencies. Disk cache hits require the same mode counts
+on both ports. Include evanescent modes and check convergence with increasing
+`N`, especially for weak reflections from small displacements.
+
 Junctions with rectangular apertures use updated trigonometric integral
 limits and recompute their matrices when using an older cache.
 [Coupling formulas and references](docs/eccentric_junctions.md)
@@ -228,7 +249,7 @@ logging.basicConfig(format='%(name)s [%(levelname)s] %(message)s')
 | `plot_section_energy_coupling(section, ...)` | Plot propagating/evanescent modal contributions for one section |
 | `plot_chain_energy_overview(result, ...)` | Compare total propagating/evanescent power and balance error across sections |
 | `save_figure(fig, path, dpi=160)` | Save a matplotlib figure and create parent directories if needed |
-| `get_coupling_matrix(transition, config)` | Compute (or load from cache) the coupling matrix for a single junction |
+| `get_coupling_matrix(transition, config)` | Compute or load a coupling matrix or a pair of aperture projections |
 
 ### Input structures
 
@@ -249,7 +270,8 @@ For research use when individual computation steps are needed:
 
 | Symbol | Description |
 |--------|-------------|
-| `calc_coupling_matrix(transition)` | Raw coupling matrix (no caching) |
+| `calc_coupling_matrix(transition)` | Raw coupling matrix or pair of aperture projections |
+| `lens_projections(left, right, aperture_modes, radial_order, arc_order)` | Set explicit truncation and integration orders for a partially overlapping circular joint |
 | `calc_scattering_matrix(cm, z1, z2, ...)` | Single-junction scattering matrix |
 | `cascade_generalized_scattering_matrice(SA, SB, ...)` | Redheffer star product |
 | `apply_propagation_factors_to_smatrix(...)` | Shift S-matrix reference planes |

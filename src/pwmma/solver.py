@@ -19,15 +19,15 @@ from threadpoolctl import threadpool_limits
 from tqdm import tqdm
 
 from .config import Config
-from .coupling_matrix import get_coupling_matrix
+from .coupling_matrix import get_coupling_matrix, prepare_couplings
 from .gpu import get_array_backend
 from .inputs import Chain
+from .numerics.cm_lens import Coupling
 from .numerics.gsm import (
     apply_propagation_factors_to_smatrix,
     calc_transition_scattering_matrix,
     cascade_generalized_scattering_matrice,
 )
-from .utils import judge_cross_section_containment
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +45,7 @@ class ChainSolver:
     """
 
     def __init__(self, chain: Chain, config: Config,
-                 cms: Sequence[np.ndarray] | None = None):
+                 cms: Sequence[Coupling] | None = None):
         self.chain = chain
         self.config = config
         cnp = get_array_backend(config.use_gpu)
@@ -57,16 +57,11 @@ class ChainSolver:
         logger.info('Backend: %s | Precision: %s | Waveguides: %d',
                     backend_name, precision, chain.n_wgs)
 
+        transitions = chain.transitions
         if cms is None:
-            self._cms = [cnp.asarray(get_coupling_matrix(wgt, config), dtype=self._dtype)
-                         for wgt in chain.transitions]
-        else:
-            self._cms = [cnp.asarray(c, dtype=self._dtype) for c in cms]
-
-        # A contraction (wg1 larger than wg2) needs orientation-aware assembly;
-        # the flag only depends on geometry, so classify each transition once.
-        self._is_contraction = [judge_cross_section_containment(wgt) == 2
-                                for wgt in chain.transitions]
+            cms = [get_coupling_matrix(wgt, config) for wgt in transitions]
+        self._cms, self._is_contraction = prepare_couplings(
+            transitions, cms, cnp=cnp, dtype=self._dtype)
 
     # ---- shared per-frequency assembly (code motion from the old sweep loop) --
 
