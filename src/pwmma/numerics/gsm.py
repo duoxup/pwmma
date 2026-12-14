@@ -251,6 +251,9 @@ def cascade_generalized_scattering_matrice(SA, SB, *, p_int=None, cnp=np):
     Cascade two generalized scattering matrices using Redheffer star product,
     with an optional inserted waveguide propagation segment between them.
 
+    Excitations from both external ports share one internal linear solve.
+    The two networks need not be reciprocal or mirror images of each other.
+
     Topology:
       [port-1] -- A -- (internal connection) -- [optional propagation] -- B -- [port-2]
 
@@ -288,23 +291,17 @@ def cascade_generalized_scattering_matrice(SA, SB, *, p_int=None, cnp=np):
     if B11.shape[0] != n_int:
         raise ValueError(f"Internal port size mismatch: A22 is {A22.shape}, B11 is {B11.shape}")
 
-    eye = cnp.eye(n_int, dtype=A22.dtype)
+    # Internal waves incident on A and B satisfy
+    # u = B11 v + B12 a_right,  v = A21 a_left + A22 u.
+    # Eliminate v and solve for u = X a_left + Y a_right in one factorization.
+    rhs = cnp.concatenate((B11 @ A21, B12), axis=1)
+    response = cnp.linalg.solve(cnp.eye(n_int, dtype=A22.dtype) - B11 @ A22, rhs)
+    n_left = A21.shape[1]
+    X, Y = response[:, :n_left], response[:, n_left:]
 
-    # Redheffer star product (avoid explicit inverse; use solve)
-    # S11 = A11 + A12 (I - B11 A22)^{-1} (B11 A21)
-    X = cnp.linalg.solve(eye - B11 @ A22, B11 @ A21)
     S11 = A11 + A12 @ X
-
-    # S12 = A12 (I - B11 A22)^{-1} B12
-    Y = cnp.linalg.solve(eye - B11 @ A22, B12)
     S12 = A12 @ Y
-
-    # S21 = B21 (I - A22 B11)^{-1} A21
-    U = cnp.linalg.solve(eye - A22 @ B11, A21)
-    S21 = B21 @ U
-
-    # S22 = B22 + B21 (I - A22 B11)^{-1} (A22 B12)
-    V = cnp.linalg.solve(eye - A22 @ B11, A22 @ B12)
-    S22 = B22 + B21 @ V
+    S21 = B21 @ (A21 + A22 @ X)
+    S22 = B22 + B21 @ (A22 @ Y)
 
     return S11, S12, S21, S22

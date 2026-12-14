@@ -49,8 +49,42 @@ where $\gamma_m = \alpha_m + j\beta_m$ is the complex propagation constant
 and $L$ is the segment length.  The sign convention uses $e^{+j\omega t}$,
 so forward propagation multiplies by $e^{-j\beta L}$.
 
-Cascading $S^A \star S^B$ with an intermediate propagation segment $P$ yields
-the total GSM from the leftmost reference plane to the rightmost one.
+To cascade $S^A \star S^B$, first shift the left reference plane of $B$
+through the intervening segment. Write the shifted blocks as
+$\tilde B_{11}=P B_{11} P$, $\tilde B_{12}=P B_{12}$ and
+$\tilde B_{21}=B_{21} P$. The block $B_{22}$ stays unchanged.
+
+Let $u$ and $v$ be the internal waves incident on $A$ and on the shifted
+$B$, respectively. For external incident waves $a_L$ and $a_R$ they obey
+
+$$
+u = \tilde B_{11}v + \tilde B_{12}a_R, \qquad
+v = A_{21}a_L + A_{22}u.
+$$
+
+Eliminating $v$ gives $u=Xa_L+Ya_R$. Both responses share one coefficient
+matrix, so a single factorization handles all incident modes from both ports.
+
+$$
+(I-\tilde B_{11}A_{22})
+\begin{bmatrix}X & Y\end{bmatrix}
+= \begin{bmatrix}\tilde B_{11}A_{21} & \tilde B_{12}\end{bmatrix}.
+$$
+
+Substituting the internal waves into the outgoing waves gives all four blocks
+of the cascaded GSM, even when the two outer ports have different mode counts.
+
+$$
+\begin{aligned}
+S_{11} &= A_{11}+A_{12}X, & S_{12} &= A_{12}Y, \\
+S_{21} &= \tilde B_{21}(A_{21}+A_{22}X), &
+S_{22} &= B_{22}+\tilde B_{21}A_{22}Y .
+\end{aligned}
+$$
+
+Near a resonance, a round-trip eigenvalue can approach unity and the internal
+system can amplify roundoff. Use `Config(use_double_precision=True)` when
+resolving narrow resonances or checking power balance in a lossless chain.
 
 ## 4. Physical Meaning of the GSM Blocks
 
