@@ -8,10 +8,9 @@ from waveguides import WG, CirWG, RecWG
 
 from .. import analyze_energy_coupling
 from ..analysis import smooth_section_energy
-from ..config import Config
+from ..config import CacheConfig, Config
 from ..coupling_matrix import get_coupling_matrix
 from ..inputs import Chain
-from ..io.numpy import prune_coupling_matrix_cache
 from ..main import calc_spars_of_wgchain
 from ..solver import ChainSolver
 from ..spar_model import adaptive_spar_model
@@ -96,15 +95,17 @@ def parse_freqs(start_ghz, stop_ghz, n_points) -> np.ndarray:
 def parse_config(cfg: dict) -> Config:
     # Accept the GUI's "single"/"double" labels (and the raw numpy names).
     precision = str(cfg.get("precision", "single"))
-    cache_dir = cfg.get("cache_dir") or None
-    use_cache = bool(cfg.get("cache_enabled")) and cache_dir is not None
+    mode = cfg.get("cache_mode", "off")
+    directory = cfg.get("cache_dir", CacheConfig.directory)
+    try:
+        cache = CacheConfig() if mode == "off" else CacheConfig(directory, coupling=mode)
+    except ValueError as exc:
+        raise GuiInputError(str(exc)) from exc
     return Config(
         nproc=int(cfg.get("nproc", 8)),
         use_gpu=bool(cfg.get("use_gpu", True)),
         use_double_precision=(precision in ("double", "complex128")),
-        cm_cache_dir=cache_dir if use_cache else None,
-        try_read_cm_from_cache=use_cache,
-        save_cm_to_cache=use_cache,
+        cache=cache,
     )
 
 
@@ -207,8 +208,3 @@ def run_energy_model(result, f0, f1, n_dense: int = 2001) -> dict:
     dense = np.linspace(float(f0), float(f1), int(n_dense))
     return {int(idx): smooth_section_energy(result.get_section(idx), dense)
             for idx in result.section_indices}
-
-
-def prune_cache(cache_dir: str, *, dry_run: bool = False) -> dict:
-    """Remove redundant coupling-matrix cache files; returns a summary dict."""
-    return prune_coupling_matrix_cache(cache_dir, dry_run=dry_run)

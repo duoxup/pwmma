@@ -14,11 +14,11 @@ from .analysis_plotting import (
     plot_section_energy_heatmap,
     save_figure,
 )
-from .config import Config
+from .config import CacheConfig, Config
 from .coupling_matrix import get_coupling_matrix
 from .gpu import detect_gpu_availability
 from .inputs import Chain, Transition
-from .io.numpy import prune_coupling_matrix_cache
+from .io import prune_cache
 from .main import calc_spars_of_wgchain
 from .solver import ChainSolver
 from .spar_model import (
@@ -63,9 +63,10 @@ __all__ = [
     'ChainEnergyCouplingResult',
     # Configuration
     'Config',
+    'CacheConfig',
     # Mid-level: coupling matrix (with caching & config)
     'get_coupling_matrix',
-    'prune_coupling_matrix_cache',
+    'prune_cache',
     # Utilities
     'detect_gpu_availability',
 ]

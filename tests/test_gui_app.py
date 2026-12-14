@@ -30,7 +30,7 @@ def test_layout_has_core_component_ids():
                      "save-default", "structure-preview", "sparam-graph", "energy-graph",
                      "status", "run-led", "run-status", "run-progress", "config-summary",
                      "mode-type-filter", "m-filter", "n-filter", "ef-lo", "ef-hi",
-                     "compute-select", "prune-cache", "prune-status",
+                     "compute-select", "cache-mode", "cache-dir", "prune-cache", "prune-status",
                      "spars-controls", "spars-out-modes", "spars-in-modes"]:
         assert required in ids, f"missing component id {required}"
 
@@ -544,10 +544,10 @@ def test_format_prune_summary_reports_counts():
     assert "cleaned" not in empty  # no temp note when nothing stray
 
 
-def test_adapter_prune_cache_smoke(tmp_path):
-    from pwmma.gui import adapter
+def test_gui_prune_cache_smoke(tmp_path):
+    from pwmma.gui.callbacks import prune_cache
 
-    summary = adapter.prune_cache(str(tmp_path))  # empty dir -> no-op
+    summary = prune_cache(str(tmp_path))  # empty dir -> no-op
     assert summary["removed"] == [] and summary["kept"] == 0
 
 

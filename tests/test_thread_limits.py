@@ -65,7 +65,6 @@ def test_serial_sweep_caps_blas_threads_to_nproc(monkeypatch) -> None:
     large = CirWG(r=4.2e-3, l=2e-3, N=16)
     config = pwmma.Config(
         nproc=nproc, use_gpu=False, use_double_precision=False,
-        try_read_cm_from_cache=False, save_cm_to_cache=False,
     )
 
     pwmma.calc_spars_of_wgchain(
@@ -100,7 +99,6 @@ def test_energy_sweep_caps_blas_threads_to_nproc(monkeypatch) -> None:
     c3 = CirWG(r=5.4e-3, l=1.0e-3, N=20)
     config = pwmma.Config(
         nproc=nproc, use_gpu=False, use_double_precision=False,
-        try_read_cm_from_cache=False, save_cm_to_cache=False,
     )
 
     pwmma.analyze_energy_coupling(

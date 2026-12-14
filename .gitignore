@@ -6,6 +6,7 @@ __pycache__/
 rec*.npy
 cir*.npy
 .pwmma_cm_cache/
+.pwmma_cache/
 
 .dist/
 build/

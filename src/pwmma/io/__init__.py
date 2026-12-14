@@ -1,5 +1,5 @@
-from __future__ import annotations
+"""Frequency-independent matrix storage."""
 
-from .numpy import save_coupling_matrix_to_cache
+from .cache import cached_coupling, cached_surface_loss, prune_cache
 
-__all__ = ['save_coupling_matrix_to_cache']
+__all__ = ["cached_coupling", "cached_surface_loss", "prune_cache"]

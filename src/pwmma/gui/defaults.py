@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import os
 
+from ..config import CacheConfig
+
 # Stable per-user location, independent of where pwmma-gui was launched.
 _PATH = os.path.expanduser("~/.pwmma_gui_defaults.json")
 
@@ -18,7 +20,7 @@ BUILTIN_DEFAULTS = {
     "nproc": 8,
     "use_gpu": ["gpu"], "precision": "single",
     "compute": "both", "sweep": "uniform",
-    "cm_cache_enable": [], "cm_cache_dir": ".pwmma_cm_cache",
+    "cache_mode": CacheConfig.coupling, "cache_dir": CacheConfig.directory,
 }
 
 

@@ -9,6 +9,7 @@ from uuid import uuid4
 import numpy as np
 from dash import ALL, Input, Output, State, ctx, dcc, html, no_update
 
+from ..io import prune_cache
 from . import adapter, defaults, figures
 
 # Column spec (label, flex) shared by render_chain_header and render_chain_rows
@@ -140,12 +141,12 @@ def register_callbacks(app):
         State("f-start", "value"), State("f-stop", "value"), State("f-n", "value"),
         State("nproc", "value"),
         State("use-gpu", "value"), State("precision", "value"),
-        State("cm-cache-enable", "value"), State("cm-cache-dir", "value"),
+        State("cache-mode", "value"), State("cache-dir", "value"),
         State("compute-select", "value"), State("sweep-mode", "value"),
         prevent_initial_call=True,
     )
     def _save_default(n, rows, sym, f_start, f_stop, f_n, nproc,
-                      use_gpu, precision, cache_enable, cache_dir, compute, sweep):
+                      use_gpu, precision, cache_mode, cache_dir, compute, sweep):
         defaults.save_defaults({
             "rows": [{k: v for k, v in row.items() if k != "_id"} for row in rows],
             "sym": list(sym or []),
@@ -153,7 +154,7 @@ def register_callbacks(app):
             "nproc": nproc,
             "use_gpu": list(use_gpu or []), "precision": precision,
             "compute": compute, "sweep": sweep_mode_value(sweep),
-            "cm_cache_enable": list(cache_enable or []), "cm_cache_dir": cache_dir,
+            "cache_mode": cache_mode, "cache_dir": cache_dir,
         })
         return n
 
@@ -170,16 +171,16 @@ def register_callbacks(app):
     @app.callback(
         Output("prune-status", "children"),
         Input("prune-cache", "n_clicks"),
-        State("cm-cache-dir", "value"),
+        State("cache-dir", "value"),
         prevent_initial_call=True,
     )
     def _prune(n, cache_dir):
-        # Removes coupling-matrix files that a larger cached matrix subsumes.
+        # Removes matrix files that a larger cached matrix subsumes.
         # Best run when idle; a concurrent worker whose file vanishes recomputes.
         if not cache_dir:
             return "set a cache directory first"
         try:
-            return format_prune_summary(adapter.prune_cache(cache_dir))
+            return format_prune_summary(prune_cache(cache_dir))
         except OSError as exc:
             return f"prune failed: {exc}"
 
@@ -273,7 +274,7 @@ def result_tab_for(mode):
 
 
 def format_prune_summary(summary: dict) -> str:
-    """Human-readable status line for a prune_coupling_matrix_cache() summary."""
+    """Human-readable status line for a prune_cache() summary."""
     msg = (f"pruned {len(summary['removed'])} file(s), "
            f"freed {summary['freed_bytes'] / 1e6:.1f} MB · kept {summary['kept']}")
     if summary.get("temp_removed"):
@@ -294,12 +295,7 @@ def compute_payload(form: dict, progress_callback, status_callback=None):
     try:
         chain = adapter.parse_chain(form["rows"], form["sym"])
         freqs = adapter.parse_freqs(form["f_start"], form["f_stop"], form["f_n"])
-        cfg = adapter.parse_config(
-            {"nproc": form["nproc"], "use_gpu": form["use_gpu"],
-             "precision": form["precision"],
-             "cache_dir": form.get("cm_cache_dir"),
-             "cache_enabled": form.get("cm_cache_enabled")},
-        )
+        cfg = adapter.parse_config(form)
     except adapter.GuiInputError as exc:
         return None, str(exc)
     compute = form.get("compute", "both")
@@ -416,7 +412,7 @@ def register_run_callback(app):
                State("f-start", "value"), State("f-stop", "value"), State("f-n", "value"),
                State("nproc", "value"),
                State("use-gpu", "value"), State("precision", "value"),
-               State("cm-cache-enable", "value"), State("cm-cache-dir", "value"),
+               State("cache-mode", "value"), State("cache-dir", "value"),
                State("compute-select", "value"), State("sweep-mode", "value")],
         background=True,
         running=[(Output("run-button", "disabled"), True, False),
@@ -430,13 +426,13 @@ def register_run_callback(app):
         prevent_initial_call=True,
     )
     def _run(set_progress, n_clicks, rows, sym, f_start, f_stop, f_n,
-             nproc, use_gpu, precision, cm_cache_enable, cm_cache_dir,
+             nproc, use_gpu, precision, cache_mode, cache_dir,
              compute, sweep):
         sweep = sweep_mode_value(sweep)
         form = {"rows": rows, "sym": bool(sym), "f_start": f_start, "f_stop": f_stop,
                 "f_n": f_n, "nproc": nproc,
                 "use_gpu": bool(use_gpu), "precision": precision,
-                "cm_cache_enabled": bool(cm_cache_enable), "cm_cache_dir": cm_cache_dir,
+                "cache_mode": cache_mode, "cache_dir": cache_dir,
                 "compute": compute, "sweep": sweep}
         adaptive = sweep == "adaptive"
         n_sweeps = sum(compute_selection(compute))

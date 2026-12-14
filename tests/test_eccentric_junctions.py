@@ -116,7 +116,7 @@ def test_unequal_lens_chain_reversal_and_energy(tmp_path):
     left = CirWG(r=4.2e-3, N=24, l=2e-3, sigma=np.inf, x0=0.2e-3)
     right = CirWG(r=4.6e-3, N=32, l=1e-3, sigma=np.inf, x0=-0.4e-3, y0=0.5e-3)
     cfg = pwmma.Config(nproc=1, use_gpu=False, use_double_precision=True,
-                       cm_cache_dir=str(tmp_path), save_cm_to_cache=True, try_read_cm_from_cache=True)
+                       cache=pwmma.CacheConfig(tmp_path, coupling="readwrite"))
     t = pwmma.Transition(left, right)
     forward = pwmma.get_coupling_matrix(t, cfg)
     reverse = pwmma.get_coupling_matrix(t.swap(), cfg)
@@ -144,19 +144,18 @@ def test_unequal_lens_chain_reversal_and_energy(tmp_path):
 
 
 def test_lens_cache_uses_both_truncations(tmp_path):
-    cfg = pwmma.Config(cm_cache_dir=str(tmp_path), save_cm_to_cache=True,
-                       try_read_cm_from_cache=True)
+    cfg = pwmma.Config(cache=pwmma.CacheConfig(tmp_path, coupling="readwrite"))
     for n in (32, 16):
         t = pwmma.Transition(CirWG(r=1, N=n), CirWG(r=1, N=32, x0=0.25))
         actual = pwmma.get_coupling_matrix(t, cfg)
         expected = calc_coupling_matrix(t)
         for a, b in zip(actual, expected):
             np.testing.assert_allclose(a, b, atol=1e-12)
-    assert pwmma.prune_coupling_matrix_cache(str(tmp_path))["kept"] == 2
+    assert pwmma.prune_cache(str(tmp_path))["kept"] == 2
 
 
 def test_offset_cache_discriminates_direction_and_supports_slicing(tmp_path):
-    cfg = pwmma.Config(cm_cache_dir=str(tmp_path), save_cm_to_cache=True, try_read_cm_from_cache=True)
+    cfg = pwmma.Config(cache=pwmma.CacheConfig(tmp_path, coupling="readwrite"))
     outer = CirWG(r=2, N=19)
     for x, y in [(0, 0), (0.25, 0.5), (-0.25, 0.5), (0.25, -0.5)]:
         inner = RecWG(a=1, b=0.5, x0=x, y0=y, N=13)
@@ -166,8 +165,8 @@ def test_offset_cache_discriminates_direction_and_supports_slicing(tmp_path):
         fewer = RecWG(a=1, b=0.5, x0=x, y0=y, N=7)
         sub = pwmma.get_coupling_matrix(pwmma.Transition(fewer, outer), cfg)
         np.testing.assert_array_equal(sub, expected[:7])
-    assert len(list(tmp_path.glob("*.npy"))) == 4
-    assert pwmma.prune_coupling_matrix_cache(str(tmp_path))["kept"] == 4
+    assert len(list(tmp_path.rglob("*.npy"))) == 4
+    assert pwmma.prune_cache(str(tmp_path))["kept"] == 4
 
 
 def test_eccentric_pillbox_against_field_integrals():

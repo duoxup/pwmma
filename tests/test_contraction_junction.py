@@ -28,7 +28,6 @@ def _config() -> pwmma.Config:
     """Double precision, CPU, caching off — for exact numerical comparisons."""
     return pwmma.Config(
         nproc=2, use_gpu=False, use_double_precision=True,
-        try_read_cm_from_cache=False, save_cm_to_cache=False,
     )
 
 

@@ -1,32 +1,33 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
-"""
-Created on Thu Jan  8 20:26:35 2026
+"""Execution and disk-cache settings."""
 
-@author: duoxup
-"""
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Literal, get_args
 
-from dataclasses import dataclass
-from typing import Optional
+CacheMode = Literal["off", "read", "write", "readwrite"]
+
+
+@dataclass(frozen=True)
+class CacheConfig:
+    """Independent policies for the two frequency-independent matrix families."""
+
+    directory: str | Path = ".pwmma_cache"
+    coupling: CacheMode = "off"
+    surface_loss: CacheMode = "off"
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.directory, (str, Path)) or not str(self.directory).strip():
+            raise ValueError("A non-empty cache directory is required.")
+        for name in ("coupling", "surface_loss"):
+            if getattr(self, name) not in get_args(CacheMode):
+                raise ValueError(f"{name} must be one of {get_args(CacheMode)}")
 
 
 @dataclass
 class Config:
-    """Single flat configuration for the whole pipeline.
+    """Solver settings shared by coupling construction and frequency sweeps."""
 
-    Replaces the former CMConfig/SMConfig split: every computation stage is
-    vectorized and in-process now, so one BLAS-thread budget covers the
-    coupling-matrix build and the S-matrix sweep alike. The coupling-matrix
-    disk cache stays (frequency-independent, reused across runs); S-matrix
-    caching was never implemented and is intentionally dropped (its cache key
-    would span frequency grid x chain x precision x N — not worth it).
-    """
-    # "Use about this many cores": BLAS-thread cap for the in-process
-    # numerics (coupling matrices and the per-frequency GSM cascade).
-    nproc: int = 8
+    nproc: int = 8  # In-process BLAS thread budget
     use_gpu: bool = True
     use_double_precision: bool = False
-    # Coupling-matrix disk cache. cm_cache_dir must be set to enable caching.
-    try_read_cm_from_cache: bool = False
-    save_cm_to_cache: bool = False
-    cm_cache_dir: Optional[str] = None
+    cache: CacheConfig = field(default_factory=CacheConfig)

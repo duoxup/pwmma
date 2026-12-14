@@ -104,17 +104,16 @@ def test_run_spars_returns_arrays():
 def test_parse_config_enables_disk_cache():
     cfg = A.parse_config(
         {"nproc": 4, "use_gpu": False, "precision": "single",
-         "cache_dir": "/tmp/cm", "cache_enabled": True},
+         "cache_dir": "/tmp/cm", "cache_mode": "readwrite"},
     )
-    assert cfg.cm_cache_dir == "/tmp/cm"
-    assert cfg.try_read_cm_from_cache is True
-    assert cfg.save_cm_to_cache is True
+    assert cfg.cache.directory == "/tmp/cm"
+    assert cfg.cache.coupling == "readwrite"
 
 
 def test_parse_config_no_cache_by_default():
     cfg = A.parse_config({"nproc": 4, "use_gpu": False, "precision": "single"})
-    assert cfg.cm_cache_dir is None
-    assert cfg.try_read_cm_from_cache is False
+    assert cfg.cache.coupling == "off"
+    assert cfg.cache.surface_loss == "off"
 
 
 def test_compute_cms_disk_cache_roundtrip(tmp_path):
@@ -126,7 +125,7 @@ def test_compute_cms_disk_cache_roundtrip(tmp_path):
     cdir = tmp_path / "cm"
     cfg = A.parse_config(
         {"nproc": 2, "use_gpu": False, "precision": "single",
-         "cache_dir": str(cdir), "cache_enabled": True},
+         "cache_dir": str(cdir), "cache_mode": "readwrite"},
     )
     cms1 = A.compute_cms(chain, cfg)        # computes and saves to disk
     assert cdir.exists() and any(cdir.iterdir())

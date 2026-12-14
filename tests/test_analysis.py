@@ -81,8 +81,6 @@ def ka_window_analysis() -> pwmma.ChainEnergyCouplingResult:
         nproc=2,
         use_gpu=False,
         use_double_precision=False,
-        try_read_cm_from_cache=False,
-        save_cm_to_cache=False,
     )
     return pwmma.analyze_energy_coupling(
         chain,

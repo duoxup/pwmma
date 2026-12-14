@@ -18,6 +18,15 @@ def _field(label: str, component) -> html.Div:
     return html.Div([html.Div(label, className="lbl"), component], className="field")
 
 
+def _cache_field(label, component_id, value):
+    options = [{"label": "Off", "value": "off"},
+               {"label": "Read only", "value": "read"},
+               {"label": "Write only", "value": "write"},
+               {"label": "Read and write", "value": "readwrite"}]
+    return _field(label, dcc.Dropdown(id=component_id, clearable=False, options=options,
+                                      value=value, style={"width": "155px"}))
+
+
 def _titlebar() -> html.Div:
     return html.Div([
         html.Div(className="logo"),
@@ -92,15 +101,9 @@ def _left_panel(d: dict) -> html.Div:
                                  className="num-input")),
             ], className="row"),
             html.Div([
-                dcc.Checklist(
-                    id="cm-cache-enable",
-                    options=[{"label": " cache coupling matrices on disk", "value": "on"}],
-                    value=d.get("cm_cache_enable", []), className="inline-check"),
-                dcc.Input(id="cm-cache-dir", type="text",
-                          value=d.get("cm_cache_dir", ".pwmma_cm_cache"),
+                _cache_field("Coupling cache (C)", "cache-mode", d["cache_mode"]),
+                dcc.Input(id="cache-dir", type="text", value=d["cache_dir"],
                           placeholder="cache directory", className="grow-input"),
-            ], className="row", style={"marginTop": "6px"}),
-            html.Div([
                 html.Button("Prune cache", id="prune-cache", n_clicks=0,
                             className="btn-small"),
                 html.Span(id="prune-status", className="hint"),

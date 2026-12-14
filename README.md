@@ -117,8 +117,6 @@ projections across frequencies. Disk cache hits require the same mode counts
 on both ports. Include evanescent modes and check convergence with increasing
 `N`, especially for weak reflections from small displacements.
 
-Junctions with rectangular apertures use updated trigonometric integral
-limits and recompute their matrices when using an older cache.
 [Coupling formulas and references](docs/eccentric_junctions.md)
 
 ## Energy coupling analysis
@@ -216,18 +214,64 @@ Useful convenience methods on `SectionEnergyCoupling` include:
 - `max_power_balance_error()`
 - `get_mode_labels(wg=...)`
 
-## Caching coupling matrices
+## Matrix cache
 
-Coupling matrix computation can be expensive. Enable caching to persist results across runs:
+Disk caching is off by default. To reuse coupling matrices across runs, set
+`Config.cache` when constructing a solver or calling a sweep.
 
 ```python
-config = pwmma.Config(
-    nproc=8,
-    cm_cache_dir='/path/to/cm_cache',   # created automatically if absent
-    try_read_cm_from_cache=True,
-    save_cm_to_cache=True,
+cache = pwmma.CacheConfig(
+    directory=".pwmma_cache",
+    coupling="readwrite",
+    surface_loss="off",
 )
+config = pwmma.Config(nproc=8, cache=cache)
 ```
+
+| Policy | On a hit | On a miss |
+|---|---|---|
+| `off` | Compute without disk access | Compute without disk access |
+| `read` | Reuse | Compute without saving |
+| `write` | Recompute and replace | Compute and save |
+| `readwrite` | Reuse | Compute and save |
+
+The GUI exposes the four coupling cache policies. The independent
+`surface_loss` policy controls storage of metal-face Gram matrices.
+
+Each junction has a directory under `v2/<first two hash digits>/<geometry hash>/`.
+The BLAKE2b-128 digest comes from canonical JSON. The readable `geometry.json`
+records the topology, cross sections and signed relative displacement. Dimensions
+and offsets round to the nearest nanometre **for lookup only**. For sub-nanometre
+parameter studies, disable disk caching. Translating the entire junction preserves
+the key. Length, permittivity, conductivity, frequency, mode counts and compute
+device are excluded. Algorithm and basis revisions live under the geometry
+directory, so a change to one integration rule can invalidate just its family.
+
+```text
+geometry.json
+C/v1-b1-f64/1116x6090.npy
+G/green-v1-b1-f64/6090.npy
+```
+
+Files contain real float64 data. Exact hits use a read-only memory map. On a
+miss, a contained step looks only in the matching family directory and slices
+the smallest matrix with enough modes on both axes. Reversing a contained
+step transposes the coupling matrix and reuses the same end-face matrix.
+Partially overlapping circular guides store both aperture projections together
+in chain order and require an exact pair of mode counts for those projections.
+Each end-face matrix can be sliced by its own guide's mode count, including
+the separate left and right matrices of a partial overlap. Writers publish each
+file atomically. Older flat cache files are ignored and left untouched.
+
+```python
+preview = pwmma.prune_cache(cache.directory, dry_run=True)
+print(preview["removed"], preview["freed_bytes"])
+# To apply the cleanup, call pwmma.prune_cache(cache.directory).
+```
+
+Pruning removes subsumed matrices in the current families and abandoned
+temporary files older than 24 hours. It keeps incomparable truncations and
+all distinct lens projection sizes.
 
 ## Logging
 
@@ -270,7 +314,8 @@ logging.basicConfig(format='%(name)s [%(levelname)s] %(message)s')
 
 | Symbol | Key fields |
 |--------|-----------|
-| `Config(nproc, use_gpu, use_double_precision, try_read_cm_from_cache, save_cm_to_cache, cm_cache_dir)` | Single flat config: `nproc` is the pipeline-wide BLAS-thread budget; the `cm_*` fields control the coupling-matrix disk cache |
+| `Config(nproc, use_gpu, use_double_precision, cache)` | BLAS thread budget, compute device, solver precision and disk cache settings |
+| `CacheConfig(directory, coupling, surface_loss)` | Matrix cache location and per-family policies |
 
 ### Mid-level numerical API (`pwmma.numerics`)
 
@@ -288,4 +333,5 @@ For research use when individual computation steps are needed:
 
 | Symbol | Description |
 |--------|-------------|
+| `prune_cache(directory, dry_run=False)` | Preview or remove redundant matrix files |
 | `detect_gpu_availability()` | Returns a dict of GPU availability checks (CuPy, nvidia-smi, etc.) |
