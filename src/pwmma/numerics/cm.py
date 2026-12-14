@@ -29,7 +29,7 @@ def _wrapper_rec2rec(args, dx=0.0, dy=0.0):
     kc_mn1 = mi_1.kc
     kc_mn2 = mi_2.kc
     norm_factor = mi_1.norm_constant * mi_2.norm_constant
-    
+
     args_calc = a1, b1, a2, b2, m1, n1, m2, n2, kc_mn1, kc_mn2, norm_factor
     match (mode_type_1, mode_type_2):
         case (1, 1):
@@ -54,7 +54,7 @@ def _wrapper_rec2cir(args, dx=0.0, dy=0.0):    #small rec to large circular --> 
     kc_mn = mi_1.kc
     kc_qr = mi_2.kc
     norm_factor = mi_2.plus_dir * mi_1.norm_constant * mi_2.norm_constant
-    
+
     args_calc = a, b, R, m, n, q, r, 1000, kc_mn, kc_qr, norm_factor
     match (mode_type_1, mode_type_2, mode_polar_dir_2):
         case (1, 1, 1):
@@ -74,7 +74,7 @@ def _wrapper_rec2cir(args, dx=0.0, dy=0.0):    #small rec to large circular --> 
         case (0, 1, 0):
             func = cm_rc.eh_s
         case _:
-            raise ValueError(f'Unknown mode info found: ({mode_type_1}, {mode_type_2}, {mode_polar_dir_2})')    
+            raise ValueError(f'Unknown mode info found: ({mode_type_1}, {mode_type_2}, {mode_polar_dir_2})')
     return i, j, func(*args_calc, dx - a / 2, dy - b / 2)
 
 
@@ -119,7 +119,7 @@ def _wrapper_cir2cir(args, dx=0.0, dy=0.0):    #wg1 is the smaller one
     x1 = mi_1.kc * r01
     x2 = mi_2.kc * r02
     norm_factor = mi_1.plus_dir * mi_2.plus_dir * mi_1.norm_constant * mi_2.norm_constant
-    
+
     args_calc = r01, r02, q1, r1, q2, r2, x1, x2, norm_factor
     match (mode_type_1, mode_type_2, mode_polar_dir_1, mode_polar_dir_2):
         case (1, 1, 1, 1):
@@ -295,7 +295,7 @@ def _wrapper_selector(wgt: WGTransition):    #precondition wg1 < wg2
         case ('cir', 'cir'):
             wrapper = _wrapper_cir2cir
         case _:
-            raise ValueError(f'No proper function for transitioon: {wg1.cross_tag} to {wg2.cross_tag}')            
+            raise ValueError(f'No proper function for transitioon: {wg1.cross_tag} to {wg2.cross_tag}')
     return wrapper
 
 
@@ -324,26 +324,36 @@ def _calc_coupling_matrix_scalar(wgt: WGTransition):
     return cm.real
 
 
-def _calc_coupling_matrix_vectorized(wgt: WGTransition):
+# Limit pairwise temporaries for the closed-form kernels. The rectangular
+# aperture in a circular guide has its own angle-table byte budget.
+_PAIR_BLOCK = 1 << 20
+
+
+def _calc_coupling_matrix_vectorized(wgt: WGTransition, cnp=np):
     wg1, wg2 = wgt.wg1, wgt.wg2
-    kernel = _VEC_KERNELS.get((wg1.cross_tag.lower(), wg2.cross_tag.lower()))
-    if kernel is None:
-        # Safety net for a deregistered kernel; never hit in production —
-        # all four junction families are registered.
-        return _calc_coupling_matrix_scalar(wgt)
-    m1 = _mode_attr_arrays(wg1)
-    m2 = _mode_attr_arrays(wg2)
-    return kernel(wg1, wg2, m1, m2)
+    family = (wg1.cross_tag.lower(), wg2.cross_tag.lower())
+    kernel = _VEC_KERNELS[family]
+    m1, m2 = _mode_attr_arrays(wg1), _mode_attr_arrays(wg2)
+    if family == ("rec", "cir") or wg1.N * wg2.N <= _PAIR_BLOCK:
+        return kernel(wg1, wg2, m1, m2, cnp=cnp)
+
+    out = cnp.empty((wg1.N, wg2.N), dtype=cnp.float64)
+    width = max(1, _PAIR_BLOCK // wg1.N)
+    for start in range(0, wg2.N, width):
+        cols = slice(start, start + width)
+        block = {key: value[cols] for key, value in m2.items()}
+        out[:, cols] = kernel(wg1, wg2, m1, block, cnp=cnp)
+    return out
 
 
-def calc_coupling_matrix(wgt: WGTransition) -> Coupling:
-    """Coupling over the contained first port or projections onto a shared lens.
+def calc_coupling_matrix(wgt: WGTransition, *, cnp=np) -> Coupling:
+    """Return the real FP64 coupling or shared lens projections on NumPy/CuPy.
 
     For partial circular overlap, both projections are in chain order.
     """
     geometry = judge_cross_section_containment(wgt)
     if geometry == PARTIAL_CIRCULAR_OVERLAP:
-        return lens_projections(wgt.wg1, wgt.wg2)
+        return lens_projections(wgt.wg1, wgt.wg2, cnp=cnp)
     if geometry == 2:
         raise ValueError("calc_coupling_matrix requires wg1 to be the contained aperture.")
-    return _calc_coupling_matrix_vectorized(wgt)
+    return _calc_coupling_matrix_vectorized(wgt, cnp)

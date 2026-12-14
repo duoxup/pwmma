@@ -30,6 +30,7 @@ import numpy as np
 from scipy.special import jv, jvp
 
 from ..utils import center_offset
+from .fields import bessel_and_derivative, device_modes, rim_bessel
 
 _I_POW = (1.0, 1j, -1.0, -1j)
 
@@ -62,9 +63,9 @@ def _lommel(q, kc_cir, kc_rect, R, *, cir_te):
 
 
 # ---- area-integral angular sums over the 4 rectangular plane waves -----------
-def _rect_phases(a, b, m, n, dx, dy):
+def _rect_phases(a, b, m, n, dx, dy, xp=np):
     """Rectangular standing-wave phases at the circular aperture center."""
-    xfactor = _ipow_vec(m) * np.exp(1j * m * np.pi * dx / a)
+    xfactor = _ipow_vec(m, xp) * xp.exp(1j * m * np.pi * dx / a)
     yphase = n * np.pi * (0.5 + dy / b)
     return xfactor, yphase
 
@@ -156,44 +157,55 @@ def eh_s(*args, **kwargs):
 _I_POW_ARR = np.array([1.0, 1j, -1.0, -1j])
 
 
-def _ipow_vec(k):
+def _ipow_vec(k, xp=np):
     """i**k for an integer array k (numpy modulo keeps negatives in range)."""
-    return _I_POW_ARR[k % 4]
+    return xp.asarray(_I_POW_ARR)[k % 4]
 
 
-def _lommel_from_bessel(q, kc_cir, kc_rect, R, b_arg, jq_a, jpq_a, jq_b, jpq_b, cir_te):
+def _lommel_from_bessel(q, kc_cir, kc_rect, R, b_arg, jq_a, jpq_a, jq_b, jpq_b, cir_te, xp=np):
     """Vectorized _lommel from precomputed Bessel arrays (so a caller that needs
     both the TE and TM variants evaluates jv/jvp on the grid only once). The
-    confluent (coincident-cutoff) limit is selected with np.where after guarding
+    confluent (coincident-cutoff) limit is selected with xp.where after guarding
     the denominator so the general branch never divides by zero."""
-    denom = kc_rect ** 2 - kc_cir ** 2
-    mask = np.abs(denom) < 1e-12 * np.maximum(kc_rect ** 2, 1.0)
-    safe = np.where(mask, 1.0, denom)
-    limit = (R ** 2 / 2.0) * (jpq_b ** 2 + (1.0 - (q / b_arg) ** 2) * jq_b ** 2)
+    denom = kc_rect**2 - kc_cir**2
+    mask = xp.abs(denom) < 1e-12 * xp.maximum(kc_rect**2, 1.0)
+    safe = xp.where(mask, 1.0, denom)
+    limit = (R**2 / 2.0) * (jpq_b**2 + (1.0 - (q / b_arg) ** 2) * jq_b**2)
     with np.errstate(divide="ignore", invalid="ignore"):
         if cir_te:
             general = -R * kc_rect * jq_a * jpq_b / safe
         else:
             general = R * kc_cir * jpq_a * jq_b / safe
-    return np.where(mask, limit, general)
+    return xp.where(mask, limit, general)
 
 
 def _lommel_vec(q, kc_cir, kc_rect, R, cir_te):
     """Standalone vectorized _lommel (evaluates its own Bessel arrays)."""
     a_arg = kc_cir * R
     b_arg = kc_rect * R
-    return _lommel_from_bessel(q, kc_cir, kc_rect, R, b_arg,
-                               jv(q, a_arg), jvp(q, a_arg), jv(q, b_arg),
-                               jvp(q, b_arg), cir_te)
+    return _lommel_from_bessel(
+        q,
+        kc_cir,
+        kc_rect,
+        R,
+        b_arg,
+        jv(q, a_arg),
+        jvp(q, a_arg),
+        jv(q, b_arg),
+        jvp(q, b_arg),
+        cir_te,
+    )
 
 
-def block_vectorized(wg1, wg2, m1, m2):
+def block_vectorized(wg1, wg2, m1, m2, *, cnp=np):
     """(N1, N2) real coupling block for a cir(small) -> rec(large) junction.
 
     wg1 is the circle, wg2 the rectangle. Dispatch is on (mode_type_cir,
     mode_type_rec): (TE,TE)->hh, (TM,TM)->ee, (TE,TM)->he, (TM,TE)->eh=0; the
     circular mode's polar_dir selects the cos/sin angular sum.
     """
+    orders = m1["mode_num1"]
+    m1, m2 = device_modes(m1, cnp), device_modes(m2, cnp)
     R = wg1.r
     a, b = wg2.a, wg2.b
     q = m1["mode_num1"][:, None]
@@ -206,44 +218,41 @@ def block_vectorized(wg1, wg2, m1, m2):
     tr = m2["mode_type"][None, :]
     norm = (m1["plus_dir"] * m1["norm_constant"])[:, None] * m2["norm_constant"][None, :]
 
-    phi = np.arctan2(nn * np.pi / b, mm * np.pi / a)
+    phi = cnp.arctan2(nn * np.pi / b, mm * np.pi / a)
     dx, dy = center_offset(wg1, wg2)
-    ipm, yphase = _rect_phases(a, b, mm, nn, dx, dy)
+    ipm, yphase = _rect_phases(a, b, mm, nn, dx, dy, cnp)
     ipmm = ipm.conjugate()
-    cn, sn = np.cos(yphase), np.sin(yphase)
+    cn, sn = cnp.cos(yphase), cnp.sin(yphase)
     sgnq = (-1.0) ** q
-    cosqphi = np.cos(q * phi)
-    sinqphi = np.sin(q * phi)
+    cosqphi = cnp.cos(q * phi)
+    sinqphi = cnp.sin(q * phi)
     sig_cos_te = 2 * cn * cosqphi * (ipm + sgnq * ipmm)
     sig_sin_te = 2j * sn * sinqphi * (ipm - sgnq * ipmm)
     sig_cos_tm = 2j * sn * cosqphi * (ipm - sgnq * ipmm)
     sig_sin_tm = 2 * cn * sinqphi * (ipm + sgnq * ipmm)
 
-    ipq = _ipow_vec(q)
+    ipq = _ipow_vec(q, cnp)
     # Shared Bessel arrays: jv/jvp on the (N1,N2) grid are evaluated once and
     # reused across the TE and TM Lommel integrals and the he prefactor.
-    a_arg = kc_cir * R          # (N1,1)
-    b_arg = kc_rect * R         # (1,N2)
-    jq_a = jv(q, a_arg)         # == jv(q, kc_cir*R)   (N1,1)
-    jpq_a = jvp(q, a_arg)       # (N1,1)
-    jq_b = jv(q, b_arg)         # == jv(q, kc_rect*R)  (N1,N2)
-    jpq_b = jvp(q, b_arg)       # (N1,N2)
-    lom_te = _lommel_from_bessel(q, kc_cir, kc_rect, R, b_arg, jq_a, jpq_a, jq_b, jpq_b, True)
-    lom_tm = _lommel_from_bessel(q, kc_cir, kc_rect, R, b_arg, jq_a, jpq_a, jq_b, jpq_b, False)
+    a_arg = kc_cir * R  # (N1,1)
+    b_arg = kc_rect * R  # (1,N2)
+    jq_a, jpq_a = bessel_and_derivative(q, a_arg, cnp)
+    jq_b, jpq_b = rim_bessel(orders, b_arg, cnp)
+    lom_te = _lommel_from_bessel(q, kc_cir, kc_rect, R, b_arg, jq_a, jpq_a, jq_b, jpq_b, True, cnp)
+    lom_tm = _lommel_from_bessel(q, kc_cir, kc_rect, R, b_arg, jq_a, jpq_a, jq_b, jpq_b, False, cnp)
 
     is_c = pc == 1
-    sig_te = np.where(is_c, sig_cos_te, sig_sin_te)
-    sig_tm = np.where(is_c, sig_cos_tm, sig_sin_tm)
-    he_sig = np.where(is_c, sig_sin_tm, -sig_cos_tm)
+    sig_te = cnp.where(is_c, sig_cos_te, sig_sin_te)
+    sig_tm = cnp.where(is_c, sig_cos_tm, sig_sin_tm)
+    he_sig = cnp.where(is_c, sig_sin_tm, -sig_cos_tm)
 
-    hh_block = kc_cir ** 2 * norm * (np.pi / 2) * ipq * lom_te * sig_te
-    ee_block = kc_rect ** 2 * norm * (-(np.pi / 2)) * ipq * lom_tm * sig_tm
+    hh_block = kc_cir**2 * norm * (np.pi / 2) * ipq * lom_te * sig_te
+    ee_block = kc_rect**2 * norm * (-(np.pi / 2)) * ipq * lom_tm * sig_tm
     pref = norm * q * jq_a * (np.pi / 2) * ipq * jq_b
     he_block = pref * he_sig
 
-    out = np.zeros(np.broadcast_shapes(tc.shape, tr.shape), dtype=float)
-    out = np.where((tc == 1) & (tr == 1), hh_block.real, out)   # hh (TE, TE)
-    out = np.where((tc == 0) & (tr == 0), ee_block.real, out)   # ee (TM, TM)
-    out = np.where((tc == 1) & (tr == 0), he_block.real, out)   # he (TE, TM)
-    # (tc==0)&(tr==1) -> eh == 0, already zero
-    return out
+    return cnp.where(
+        tc == 1,
+        cnp.where(tr == 1, hh_block.real, he_block.real),
+        cnp.where(tr == 1, 0.0, ee_block.real),
+    )

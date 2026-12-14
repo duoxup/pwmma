@@ -119,6 +119,43 @@ on both ports. Include evanescent modes and check convergence with increasing
 
 [Coupling formulas and references](docs/eccentric_junctions.md)
 
+## Coupling matrices on the GPU
+
+`Config(use_gpu=True)` and the GUI's **GPU** checkbox select CuPy for
+coupling construction, end-face integrals and the scattering solve. When
+the GPU is unavailable the solver logs a warning and uses NumPy. Set
+`use_gpu=False` to run on the CPU without probing CUDA.
+
+`get_coupling_matrix` returns real float64 matrices **on the selected
+device**, including cache hits. For two partially overlapping circles both
+members of `ApertureProjections` follow this rule. Pass them directly to
+the solver. The solver converts to the requested complex precision once
+and returns NumPy S-parameters. For a standalone CuPy matrix use `cm.get()`
+to inspect it on the CPU.
+
+```python
+cfg = pwmma.Config(use_gpu=True, use_double_precision=True)
+cms = [pwmma.get_coupling_matrix(t, cfg) for t in chain.transitions]
+solver = pwmma.ChainSolver(chain, cfg, cms=cms)
+s11, s12, s21, s22 = solver.smatrix_at(32e9)
+```
+
+Mode lists, geometry and quadrature nodes are prepared on the CPU. CuPy
+evaluates field samples, special functions, mode overlaps and matrix
+products. The kernels tile the work to bound temporary storage. Fresh
+matrices stay on the device through the solve. Saving a disk cache entry
+also copies its real coefficients to the host.
+
+Run [the benchmark](examples/benchmark_coupling.py) with
+`python examples/benchmark_coupling.py` to compare uncached construction
+on your machine. It synchronizes CUDA, reports the first GPU call per case
+and compares the median of five warm GPU calls with three warm CPU calls.
+The pool column measures additional memory reserved by CuPy during the
+first call. It excludes the CUDA context and solver allocations. Small
+junctions can take longer on the GPU due to kernel launch overhead.
+Coupling construction runs once per solver, so its speedup applies to
+setup and repeated geometry changes.
+
 ## Junction end-face loss
 
 Each guide's `sigma` controls its longitudinal sidewall loss. Use
@@ -346,9 +383,9 @@ For research use when individual computation steps are needed:
 
 | Symbol | Description |
 |--------|-------------|
-| `calc_coupling_matrix(transition)` | Raw coupling matrix or pair of aperture projections |
+| `calc_coupling_matrix(transition, cnp=np)` | Raw coupling matrix or pair of aperture projections |
 | `surface_gram(guide, other, cnp=np)` | Green boundary integral for the metal face seen by `guide` |
-| `lens_projections(left, right, aperture_modes, radial_order, arc_order)` | Set explicit truncation and integration orders for a partially overlapping circular joint |
+| `lens_projections(left, right, aperture_modes, radial_order, arc_order, cnp=np)` | Set explicit truncation and integration orders for a partially overlapping circular joint |
 | `calc_scattering_matrix(cm, z1, z2, ...)` | Single-junction scattering matrix |
 | `cascade_generalized_scattering_matrice(SA, SB, ...)` | Redheffer star product |
 | `apply_propagation_factors_to_smatrix(...)` | Shift S-matrix reference planes |

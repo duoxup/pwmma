@@ -214,6 +214,6 @@ def test_cmconfig_nproc_does_not_change_results():
     large = CirWG(r=4.2e-3, N=40)
     t = pwmma.Transition(small, large)
     assert (t.wg1.cross_tag.lower(), t.wg2.cross_tag.lower()) == ("rec", "cir")
-    cm1 = pwmma.get_coupling_matrix(t, pwmma.Config(nproc=1))
-    cm4 = pwmma.get_coupling_matrix(t, pwmma.Config(nproc=4))
+    cm1 = pwmma.get_coupling_matrix(t, pwmma.Config(nproc=1, use_gpu=False))
+    cm4 = pwmma.get_coupling_matrix(t, pwmma.Config(nproc=4, use_gpu=False))
     np.testing.assert_array_equal(cm1, cm4)

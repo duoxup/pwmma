@@ -118,13 +118,13 @@ def test_exact_hit_paths_and_device_independence(tmp_path, monkeypatch):
     assert isinstance(got, np.memmap) and not got.flags.writeable
     np.testing.assert_array_equal(got, expected.T)
     config.use_gpu = True
-    got = pwmma.get_coupling_matrix(t.swap(), config)
-    np.testing.assert_array_equal(got, expected.T)
+    device_hit = pwmma.get_coupling_matrix(t.swap(), config)
+    np.testing.assert_array_equal(pwmma.gpu.as_numpy(device_hit), expected.T)
 
 
 def test_submatrix_reuse_is_local_and_smallest(tmp_path, monkeypatch):
     config = cfg(tmp_path)
-    small = pwmma.get_coupling_matrix(step(), pwmma.Config())
+    small = pwmma.get_coupling_matrix(step(), pwmma.Config(use_gpu=False))
     for n, m in [(20, 30), (15, 22), (40, 12)]:
         big = pwmma.get_coupling_matrix(step(n, m), cfg(tmp_path, "write"))
         if m == 22:

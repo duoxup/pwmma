@@ -7,6 +7,7 @@ import numpy as np
 from numpy.polynomial.legendre import leggauss
 
 from ..utils import center_offset
+from .fields import _mode_attr_arrays, device_modes, potential_traces
 
 
 class ApertureProjections(NamedTuple):
@@ -34,27 +35,29 @@ def _aperture_order(left, right, inradius):
     return m
 
 
-def _fields(guide, first, stop, x, y):
-    ex = np.empty((stop - first, x.size))
-    ey = np.empty_like(ex)
-    for row, mode in enumerate(range(first, stop)):
-        field = guide.get_mode_efield_distribution_at_gridpoints(mode, x, y)
-        ex[row] = field.Ex.real.ravel()
-        ey[row] = field.Ey.real.ravel()
-    return ex, ey
+# Bound temporary fields (mode count times quadrature point count per tile).
+_FIELD_TILE = 1 << 20
 
 
-def _project(guide, x, y, tx, ty):
-    # Bound the temporary port-field storage even for thousands of modes.
-    projection = np.empty((guide.N, len(tx)))
-    for first in range(0, guide.N, 64):
-        stop = min(first + 64, guide.N)
-        ex, ey = _fields(guide, first, stop, x, y)
-        projection[first:stop] = ex @ tx.T + ey @ ty.T
-    return projection
+def _fields(guide, modes, x, y, xp):
+    """Transverse electric fields of one port, one tile of the aperture."""
+    if xp is np:
+        # Keep the waveguides evaluator as the independent CPU reference.
+        ex = np.empty((len(modes["kc"]), x.size))
+        ey = np.empty_like(ex)
+        for idx in range(len(ex)):
+            field = guide.get_mode_efield_distribution_at_gridpoints(idx, x, y)
+            ex[idx] = field.Ex.real.ravel()
+            ey[idx] = field.Ey.real.ravel()
+        return ex, ey
+    _, fx, fy, _ = potential_traces(guide, modes, x.ravel(), y.ravel(), xp)
+    te = modes["mode_type"][:, None] == 1
+    return xp.where(te, -fy, -fx), xp.where(te, fx, -fy)
 
 
-def lens_projections(left, right, aperture_modes=None, radial_order=None, arc_order=None):
+def lens_projections(
+    left, right, aperture_modes=None, radial_order=None, arc_order=None, *, cnp=np
+):
     """Project mapped circular modes on the intersection of two circular bores.
 
     The origin is the midpoint of the common diameter along the displacement.
@@ -109,24 +112,37 @@ def lens_projections(left, right, aperture_modes=None, radial_order=None, arc_or
         derivative = shift * np.sin(theta) * scale / root
         arcs.append((theta + axis, wa * half_width, scale, derivative))
 
-    angles, weights, scale, derivative = (
-        np.concatenate(parts)[:, None] for parts in zip(*arcs)
+    angles, weights, scale, derivative = (np.concatenate(parts)[:, None] for parts in zip(*arcs))
+    # Tile over azimuth so that every mode remains available to the GEMMs.
+    # Host work ends with quadrature nodes, geometry and 1-D mode metadata.
+    angles, weights, scale, derivative, r, wr = map(
+        cnp.asarray, (angles, weights, scale, derivative, r, wr)
     )
-    cx, sy = np.cos(angles), np.sin(angles)
-    x, y = cx * r, sy * r
-    ex, ey = _fields(left, 0, aperture_modes, x, y)
-    ex = ex.reshape(aperture_modes, *x.shape)
-    ey = ey.reshape(aperture_modes, *x.shape)
-    radial = ex * cx + ey * sy
-    # det(DF) DF^(-T) maps the trial field and area element together.
-    # This preserves zero tangential E around the mapped PEC rim.
-    weights = weights * wr * (left.r / 2) * r
-    tx = ((scale * ex + derivative * sy * radial) * weights).reshape(aperture_modes, -1)
-    ty = ((scale * ey - derivative * cx * radial) * weights).reshape(aperture_modes, -1)
-    del ex, ey, radial
-    x, y = scale * x, scale * y
     ux, uy = np.cos(axis), np.sin(axis)
-    return ApertureProjections(
-        _project(left, x + h1 * ux, y + h1 * uy, tx, ty),
-        _project(right, x - h2 * ux, y - h2 * uy, tx, ty),
+    ports = (left, right)
+    modes = [device_modes(_mode_attr_arrays(wg), cnp) for wg in ports]
+    trial = {key: value[:aperture_modes] for key, value in modes[0].items()}
+    projections = ApertureProjections(
+        *(cnp.zeros((wg.N, aperture_modes), dtype=cnp.float64) for wg in ports)
     )
+    step = max(1, _FIELD_TILE // (max(left.N, right.N) * radial_order))
+    for first in range(0, len(angles), step):
+        tile = slice(first, first + step)
+        cx, sy = cnp.cos(angles[tile]), cnp.sin(angles[tile])
+        x, y = cx * r, sy * r
+        ex, ey = _fields(left, trial, x, y, cnp)
+        ex = ex.reshape(aperture_modes, *x.shape)
+        ey = ey.reshape(aperture_modes, *x.shape)
+        radial = ex * cx + ey * sy
+        # det(DF) DF^(-T) maps the trial field and area element together.
+        # This preserves zero tangential E around the mapped PEC rim.
+        w = weights[tile] * wr * (left.r / 2) * r
+        tx = ((scale[tile] * ex + derivative[tile] * sy * radial) * w).reshape(aperture_modes, -1)
+        ty = ((scale[tile] * ey - derivative[tile] * cx * radial) * w).reshape(aperture_modes, -1)
+        del ex, ey, radial
+        x, y = scale[tile] * x, scale[tile] * y
+        for wg, attrs, shift, out in zip(ports, modes, (h1, -h2), projections):
+            ex, ey = _fields(wg, attrs, x + shift * ux, y + shift * uy, cnp)
+            out += ex @ tx.T
+            out += ey @ ty.T
+    return projections

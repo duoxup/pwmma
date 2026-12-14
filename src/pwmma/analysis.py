@@ -19,7 +19,7 @@ from waveguides.core import C_LIGHT
 
 from .config import Config
 from .coupling_matrix import get_coupling_matrix, prepare_couplings
-from .gpu import get_array_backend
+from .gpu import as_numpy, get_array_backend
 from .inputs import Chain
 from .numerics.cm_lens import ApertureProjections, Coupling
 from .numerics.gsm import calc_transition_scattering_matrix, cascade_generalized_scattering_matrice
@@ -839,7 +839,10 @@ def cutoff_probe_frequencies(
                 # The aperture solve mixes basis functions at each frequency.
                 # Keep all downstream cutoffs rather than pruning from |CM|.
                 break
-            M = np.abs(np.asarray(cms[base_idx]))
+            cm = cms[base_idx]
+            xp = get_array_backend(hasattr(cm, "__cuda_array_interface__"))
+            M = xp.abs(xp.asarray(cm))
+            v = xp.asarray(v)
             n_next = physical_wgs[j + 1].N
             if M.shape == (n_next, v.size) and (M.shape[0] != M.shape[1] or not reverse_blocks):
                 v = M @ v
@@ -849,7 +852,7 @@ def cutoff_probe_frequencies(
                 raise ValueError(
                     f"coupling matrix {base_idx} shape {M.shape} does not link "
                     f"sections of size {v.size} and {n_next}")
-            v = v / max(v.max(), 1e-300)
+            v = as_numpy(v / xp.maximum(v.max(), 1e-300))
             reach_per_section[j + 1] = v
 
     cutoffs_all: list[float] = []            # singularity-exclusion set

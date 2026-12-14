@@ -72,6 +72,15 @@ $$
 
 代码取 $P=1000$，正弦极化用 $\sin(q\alpha_\ell)$。仅角向求和涉及离散近似，矩形内的积分有解析值，包括 $m=v=0$ 时的 $I_0^c=1$ 和 $I_0^s=0$。[MacPhie 与 Wu，1995](https://doi.org/10.1109/22.414538)
 
+CPU 和 GPU 使用相同的实数矩阵乘法计算角向求和。令 $s_\pm=\mathrm{sinc}[(v\pm m\pi)/(2\pi)]$，其中 $\mathrm{sinc}(x)=\sin(\pi x)/(\pi x)$。提取方向积分的相位后，
+
+$$
+I_m^c(v)=e^{-iv/2}i^m\frac{s_-+(-1)^m s_+}{2},\qquad
+I_m^s(v)=e^{-iv/2}i^{m-1}\frac{s_--(-1)^m s_+}{2}.
+$$
+
+两个方向的中点相位与左下角相位合并，剩下中心偏移 $\xi=k_L\hat{\boldsymbol k}_\alpha\cdot\boldsymbol d$。记 $p=q+m+n$，$\operatorname{Re}(i^p e^{-i\xi})$ 按 $p\bmod 4$ 依次取 $\cos\xi,\sin\xi,-\cos\xi,-\sin\xi$。TM–TM 项还需乘 $-1$，因为两个正弦积分各带一个 $i^{-1}$。同心时 $\sin\xi=0$，这部分求和可直接省略。
+
 ## 小圆入大圆
 
 设小圆坐标为 $(r,\phi)$，位移的极坐标为 $(d,\theta)$，$U_q(\boldsymbol x)=J_q(k_L|\boldsymbol x|)e^{iq\arg\boldsymbol x}$。用 Graf 加法定理平移外圆的模式，有

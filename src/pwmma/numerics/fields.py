@@ -74,6 +74,19 @@ def bessel_neighbours(q, z, xp):
     )(q.astype(xp.int32, copy=False), z)
 
 
+def bessel_and_derivative(q, z, xp):
+    j, jm, jp = bessel_neighbours(q, z, xp)
+    return j, (jm - jp) * 0.5
+
+
+def rim_bessel(orders, z, xp):
+    """Evaluate once per distinct inner azimuthal order, then gather by mode."""
+    unique, row = np.unique(orders, return_inverse=True)
+    j, dj = bessel_and_derivative(xp.asarray(unique)[:, None], z, xp)
+    row = xp.asarray(row)
+    return j[row], dj[row]
+
+
 def potential_traces(guide, modes, x, y, xp):
     """Scalar potentials, Cartesian derivatives and physical cutoff wavenumbers."""
     m = modes["mode_num1"][:, None]
