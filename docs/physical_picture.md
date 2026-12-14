@@ -86,6 +86,71 @@ Near a resonance, a round-trip eigenvalue can approach unity and the internal
 system can amplify roundoff. Use `Config(use_double_precision=True)` when
 resolving narrow resonances or checking power balance in a lossless chain.
 
+### 3.1 Longitudinal mirror symmetry
+
+For `Chain(..., sym=True)`, the two halves are mirror images along the
+propagation axis. The centre guide appears once and has its **full physical
+length** $L_c$. The transverse centres of different guides may be offset.
+Equal incident waves at the external ports excite the even solution, and
+opposite incident waves excite the odd solution. At the entrance to the
+centre guide these give the two reflection loads
+
+$$
+L_\pm = \pm P_c, \qquad
+P_c = \operatorname{diag}\bigl(e^{-\gamma_m L_c}\bigr).
+$$
+
+The wave travels half the centre length to the symmetry plane and half
+back. The electric field reflects there with sign $+1$ for even excitation
+and $-1$ for odd excitation. A half-chain GSM $A$ terminated by a load $L$
+gives the input reflection
+
+$$
+\mathcal R(A,L) = A_{11} + A_{12}(I-LA_{22})^{-1} L A_{21}.
+$$
+
+For a central contraction or a partially overlapping aperture, the solver
+uses this formula with $L_\pm$ directly. For an expansion into the centre
+guide, the solver incorporates the load into the last junction equations.
+Using $H$ and $Q$ from the [end-face model](junction_surface_loss.md#contained-opening),
+the incident and outgoing waves on the large side satisfy $a_l=L_\pm b_l$.
+Writing $b_l=2U_\pm a_s$ gives
+
+$$
+\begin{aligned}
+\left[(I+L_\pm)+(H^T H+Q)(I-L_\pm)\right]U_\pm &= H^T, \\
+R_\pm &= I-2H(I-L_\pm)U_\pm .
+\end{aligned}
+$$
+
+Each solve has only $N_s$ right-hand sides, one per feed mode. Both signs
+share $H^T H+Q$. With PEC end faces ($Q=0$) and fewer feed modes than
+centre modes, the system can be reduced to order $N_s$ using
+
+$$
+D_\pm=(I-L_\pm)(I+L_\pm)^{-1}, \qquad
+R_\pm=2(I+H D_\pm H^T)^{-1}-I .
+$$
+
+The solver uses the undivided equations when a diagonal denominator is
+close to zero. At an exact PEC pole, a least-squares solve accommodates
+undetermined centre currents that leave the feed reflection unchanged.
+
+If a prefix precedes the final expansion, propagate the two reflections
+through the feed and terminate the prefix with $P_f R_\pm P_f$.
+Let $F_\pm$ be the resulting reflections at the external reference plane,
+including the port delay. Superposition recovers all four blocks
+
+$$
+S_{11}=S_{22}=\tfrac12(F_++F_-), \qquad
+S_{12}=S_{21}=\tfrac12(F_+-F_-).
+$$
+
+Very weak transmission can lose relative precision in the difference of
+two nearly equal reflections. Use double precision or compare with the
+explicit full chain when resolving deep transmission nulls.
+Section-by-section field reconstruction uses the expanded physical chain.
+
 ## 4. Physical Meaning of the GSM Blocks
 
 For a section excited from the left by mode $e$:

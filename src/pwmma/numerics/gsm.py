@@ -59,6 +59,12 @@ def _add_wall_term(matrix, inv_sqrt_z, gram, surface_impedance):
     matrix += (surface_impedance.conjugate() * inv_sqrt_z[:, None]) * gram * inv_sqrt_z[None, :]
 
 
+def _normalized_coupling(cm, zs, zl, cnp):
+    """Return H and the large-port normalization used by the wall term."""
+    inv = 1 / cnp.sqrt(zl)
+    return cnp.sqrt(zs)[:, None] * cm * inv[None, :], inv
+
+
 def calc_scattering_matrix_sl_elim_l(Csl, zs, zl, *, cnp, dtype, conjugate_output=True,
                                      gram=None, surface_impedance=0j):
     """Eliminate the large-port current, including its metal-face boundary.
@@ -68,8 +74,7 @@ def calc_scattering_matrix_sl_elim_l(Csl, zs, zl, *, cnp, dtype, conjugate_outpu
     Q is the normalized surface impedance. Transpose is bilinear here.
     """
     ns, nl = Csl.shape
-    inv = 1 / cnp.sqrt(zl)
-    h = cnp.sqrt(zs)[:, None] * Csl * inv[None, :]
+    h, inv = _normalized_coupling(Csl, zs, zl, cnp)
     eye = cnp.eye(nl, dtype=dtype)
     a = h.T @ h
     a += eye
@@ -85,6 +90,50 @@ def calc_scattering_matrix_sl_elim_l(Csl, zs, zl, *, cnp, dtype, conjugate_outpu
     if conjugate_output:
         s_ss, s_sl, s_ll = s_ss.conj(), s_sl.conj(), s_ll.conj()
     return s_ss, s_sl, s_sl.T, s_ll
+
+
+def calc_center_reflections(cm, zs, zl, p, *, cnp, gram=None, surface_impedance=0j):
+    """Even and odd reflections of an expansion into a mirror-symmetric centre.
+
+    The load seen at the step is +/- the propagation factor over the full
+    centre length. Work in the same conjugated convention as the junction GSM.
+    Only the small-port incident modes are needed as right-hand sides.
+    """
+    ns, nl = cm.shape
+    h, inv = _normalized_coupling(cm, zs, zl, cnp)
+    p = p.conj()
+    eye = cnp.eye(ns, dtype=h.dtype)
+
+    # For a PEC step, eliminate the diagonal centre load on the small side.
+    # Keep the undivided equations if either parity has a small denominator.
+    pole_tol = np.sqrt(np.finfo(h.real.dtype).eps)
+    if gram is None and ns < nl and cnp.all(cnp.abs(1 - p * p) > pole_tol):
+        def small_side(load):
+            ratio = (1 - load) / (1 + load)
+            system = eye + (h * ratio[None, :]) @ h.T
+            return (2 * cnp.linalg.solve(system, eye) - eye).conj()
+
+        return small_side(p), small_side(-p)
+
+    kernel = h.T @ h
+    if gram is not None:
+        _add_wall_term(kernel, inv, gram, surface_impedance)
+    diag = cnp.arange(nl)
+
+    def large_side(load):
+        # [(I + L) + (H.T H + Q)(I - L)] U = H.T
+        scale = 1 - load
+        system = kernel * scale[None, :]
+        system[diag, diag] += 1 + load
+        if gram is None and cnp.any(load == -1):
+            # At an exact PEC pole (e.g. zero centre length), uncoupled
+            # centre currents can be undetermined. Only H (I - L) U is needed.
+            u = cnp.linalg.lstsq(system, h.T, rcond=None)[0]
+        else:
+            u = cnp.linalg.solve(system, h.T)
+        return (eye - 2 * (h @ (scale[:, None] * u))).conj()
+
+    return large_side(p), large_side(-p)
 
 
 def calc_scattering_matrix_sl_elim_s(Csl, zs, zl, *,
@@ -216,6 +265,18 @@ def calc_transition_scattering_matrix(cm, zarr1, zarr2, *, is_contraction,
     return calc_scattering_matrix(
         cm, zarr1, zarr2, cnp=cnp, dtype=dtype, face_grams=face_grams,
         surface_impedance=surface_impedance, conjugate_output=conjugate_output)
+
+
+def loaded_reflection(s, load, *, cnp):
+    """Reflection seen at port 1 with a diagonal or dense load at port 2."""
+    s11, s12, s21, s22 = s
+    if load.ndim == 1:
+        feedback = load[:, None] * s22
+        rhs = load[:, None] * s21
+    else:
+        feedback = load @ s22
+        rhs = load @ s21
+    return s11 + s12 @ cnp.linalg.solve(cnp.eye(len(s22), dtype=s22.dtype) - feedback, rhs)
 
 
 def apply_propagation_factors_to_smatrix(

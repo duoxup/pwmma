@@ -173,6 +173,9 @@ The implementation solves a dense linear system for $X$. Reversing a step
 swaps the port labels. At a PEC step the solver keeps the existing, cheaper
 small-port elimination. A lossy step generally requires a solve of order
 $N_l$ at each frequency, which can dominate the cost for a large disk.
+For a [mirror-symmetric window](physical_picture.md#31-longitudinal-mirror-symmetry),
+the solver can incorporate the even and odd loads directly at the disk
+entrance. Each system then needs only $N_s$ right-hand sides.
 
 ### Partial overlap of two circles
 

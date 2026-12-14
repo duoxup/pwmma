@@ -82,6 +82,14 @@ fig, axes = pwmma.plot_section_energy_coupling(section)
 analysis.save_npz("energy_coupling.npz")
 ```
 
+With `sym=True`, the S-parameter solver uses
+[even and odd excitations](docs/physical_picture.md#31-longitudinal-mirror-symmetry)
+to compute all four blocks. Enter the full length of the centre section.
+Transverse offsets are allowed when the two halves mirror each other.
+For unequal port lengths or different junctions on the two sides, supply
+the full sequence with `sym=False`. Internal field analysis always uses the
+expanded physical chain.
+
 ## Off-center waveguide sections
 
 Set each center in the same transverse coordinate system, in metres (millimetres
