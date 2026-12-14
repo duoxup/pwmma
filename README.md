@@ -97,7 +97,7 @@ chain = pwmma.Chain([port, guide, disk], sym=True)
 
 Two circular guides may also meet at a partially overlapping aperture. Their
 axes must be parallel and the center distance must be less than the sum of
-the radii. The joint is flush, with a PEC wall outside the common opening.
+the radii. The joint is flush, with metal outside the common opening.
 Junctions involving an axis-aligned rectangle require one section to contain
 the other, allowing internal tangency.
 
@@ -118,6 +118,27 @@ on both ports. Include evanescent modes and check convergence with increasing
 `N`, especially for weak reflections from small displacements.
 
 [Coupling formulas and references](docs/eccentric_junctions.md)
+
+## Junction end-face loss
+
+Each guide's `sigma` controls its longitudinal sidewall loss. Use
+`Config.junction_sigma` (S/m) for the metal exposed at the junctions.
+The default `None` and positive infinity give PEC end faces. For the symmetric
+three-section chain in the quick start, the solver mirrors both settings.
+
+```python
+all_faces = pwmma.Config(junction_sigma=4.5e6, use_double_precision=True)
+rings_only = pwmma.Config(junction_sigma=(None, 4.5e6), use_double_precision=True)
+solver = pwmma.ChainSolver(chain, rings_only)
+s11, s12, s21, s22 = solver.smatrix_at(32e9)
+```
+
+A sequence has one entry per transition **as supplied**. The GUI's
+**Junction σ** field applies one value to every step (blank for PEC).
+Uniform and adaptive S-parameter sweeps include the loss. Modal energy
+analysis always uses lossless materials and PEC boundaries.
+
+[End-face boundary condition, Green integrals and validation](docs/junction_surface_loss.md)
 
 ## Energy coupling analysis
 
@@ -216,16 +237,16 @@ Useful convenience methods on `SectionEnergyCoupling` include:
 
 ## Matrix cache
 
-Disk caching is off by default. To reuse coupling matrices across runs, set
+Disk caching is off by default. To reuse coupling and end-face matrices across runs, set
 `Config.cache` when constructing a solver or calling a sweep.
 
 ```python
 cache = pwmma.CacheConfig(
     directory=".pwmma_cache",
     coupling="readwrite",
-    surface_loss="off",
+    surface_loss="readwrite",
 )
-config = pwmma.Config(nproc=8, cache=cache)
+config = pwmma.Config(nproc=8, cache=cache, junction_sigma=4.5e6)
 ```
 
 | Policy | On a hit | On a miss |
@@ -235,8 +256,9 @@ config = pwmma.Config(nproc=8, cache=cache)
 | `write` | Recompute and replace | Compute and save |
 | `readwrite` | Reuse | Compute and save |
 
-The GUI exposes the four coupling cache policies. The independent
-`surface_loss` policy controls storage of metal-face Gram matrices.
+The GUI exposes the same four policies independently for coupling matrices
+(`coupling`) and Green integrals (`surface_loss`). The latter controls storage
+only. A PEC step skips the end-face calculation even with caching enabled.
 
 Each junction has a directory under `v2/<first two hash digits>/<geometry hash>/`.
 The BLAKE2b-128 digest comes from canonical JSON. The readable `geometry.json`
@@ -302,6 +324,7 @@ logging.basicConfig(format='%(name)s [%(levelname)s] %(message)s')
 | `plot_chain_energy_overview(result, ...)` | Compare total propagating/evanescent power and balance error across sections |
 | `save_figure(fig, path, dpi=160)` | Save a matplotlib figure and create parent directories if needed |
 | `get_coupling_matrix(transition, config)` | Compute or load a coupling matrix or a pair of aperture projections |
+| `get_surface_loss_matrices(transition, config)` | Return the left and right metal Gram matrices, with `None` on unexposed sides |
 
 ### Input structures
 
@@ -314,7 +337,7 @@ logging.basicConfig(format='%(name)s [%(levelname)s] %(message)s')
 
 | Symbol | Key fields |
 |--------|-----------|
-| `Config(nproc, use_gpu, use_double_precision, cache)` | BLAS thread budget, compute device, solver precision and disk cache settings |
+| `Config(nproc, use_gpu, use_double_precision, cache, junction_sigma)` | BLAS thread budget, compute device, solver precision, disk cache and end-face conductivity |
 | `CacheConfig(directory, coupling, surface_loss)` | Matrix cache location and per-family policies |
 
 ### Mid-level numerical API (`pwmma.numerics`)
@@ -324,6 +347,7 @@ For research use when individual computation steps are needed:
 | Symbol | Description |
 |--------|-------------|
 | `calc_coupling_matrix(transition)` | Raw coupling matrix or pair of aperture projections |
+| `surface_gram(guide, other, cnp=np)` | Green boundary integral for the metal face seen by `guide` |
 | `lens_projections(left, right, aperture_modes, radial_order, arc_order)` | Set explicit truncation and integration orders for a partially overlapping circular joint |
 | `calc_scattering_matrix(cm, z1, z2, ...)` | Single-junction scattering matrix |
 | `cascade_generalized_scattering_matrice(SA, SB, ...)` | Redheffer star product |

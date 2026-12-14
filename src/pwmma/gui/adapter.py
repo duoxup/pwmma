@@ -29,7 +29,7 @@ def _num(value, name: str) -> float:
 
 def _positive(value, name: str) -> float:
     v = _num(value, name)
-    if v <= 0:
+    if not v > 0:
         raise GuiInputError(f"{name!r} must be positive, got {v}")
     return v
 
@@ -96,9 +96,13 @@ def parse_config(cfg: dict) -> Config:
     # Accept the GUI's "single"/"double" labels (and the raw numpy names).
     precision = str(cfg.get("precision", "single"))
     mode = cfg.get("cache_mode", "off")
+    surface_mode = cfg.get("surface_cache_mode", "off")
+    sigma = cfg.get("junction_sigma")
+    sigma = None if sigma is None or not str(sigma).strip() else _positive(sigma, "junction σ")
     directory = cfg.get("cache_dir", CacheConfig.directory)
     try:
-        cache = CacheConfig() if mode == "off" else CacheConfig(directory, coupling=mode)
+        cache = (CacheConfig() if mode == surface_mode == "off"
+                 else CacheConfig(directory, coupling=mode, surface_loss=surface_mode))
     except ValueError as exc:
         raise GuiInputError(str(exc)) from exc
     return Config(
@@ -106,6 +110,7 @@ def parse_config(cfg: dict) -> Config:
         use_gpu=bool(cfg.get("use_gpu", True)),
         use_double_precision=(precision in ("double", "complex128")),
         cache=cache,
+        junction_sigma=sigma,
     )
 
 

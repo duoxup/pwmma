@@ -527,7 +527,8 @@ def analyze_energy_coupling(
 
     This is a lossless theoretical tool: loss is stripped from the waveguides
     (the real part of the permittivity and perfectly conducting walls are used)
-    before computing impedances and propagation factors. Passing lossy
+    before computing impedances and propagation factors. All junction end
+    faces are PEC regardless of ``config.junction_sigma``. Passing lossy
     waveguides therefore yields the same result as the corresponding lossless
     structure. Use :func:`calc_spars_of_wgchain` when loss must be retained.
 

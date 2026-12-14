@@ -30,6 +30,7 @@ def test_layout_has_core_component_ids():
                      "save-default", "structure-preview", "sparam-graph", "energy-graph",
                      "status", "run-led", "run-status", "run-progress", "config-summary",
                      "mode-type-filter", "m-filter", "n-filter", "ef-lo", "ef-hi",
+                     "junction-sigma", "surface-cache-mode",
                      "compute-select", "cache-mode", "cache-dir", "prune-cache", "prune-status",
                      "spars-controls", "spars-out-modes", "spars-in-modes"]:
         assert required in ids, f"missing component id {required}"
@@ -488,6 +489,25 @@ def test_compute_payload_spars_only_skips_energy():
     assert payload["section_indices"] == []
     assert payload["compute"] == "spars"
     assert progress[-1] == (3, 3)  # a single sweep, not 2 * n
+
+
+def test_gui_junction_loss_changes_spars_only(tmp_path):
+    import numpy as np
+
+    from pwmma.gui.callbacks import compute_payload
+
+    form = _small_chain_form("both")
+    form.update(cache_dir=str(tmp_path), surface_cache_mode="readwrite")
+    pec, error = compute_payload(form, lambda d, t: None)
+    assert error is None
+    assert not list(tmp_path.rglob("*.npy"))
+    form["junction_sigma"] = "4.5e6"
+    lossy, error = compute_payload(form, lambda d, t: None)
+    assert error is None
+    assert len(list(tmp_path.rglob("*.npy"))) == 2
+    assert not np.allclose(pec["spars"]["s11"], lossy["spars"]["s11"])
+    np.testing.assert_array_equal(pec["result"].sections[2].modal_power,
+                                  lossy["result"].sections[2].modal_power)
 
 
 def test_compute_payload_both_for_two_misaligned_guides():

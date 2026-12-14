@@ -84,7 +84,7 @@ def _left_panel(d: dict) -> html.Div:
             ], className="row", style={"marginTop": "6px"}),
             html.Div(
                 "a/r = rect width a or circle radius r · b = rect height (rect only) · "
-                "x0, y0 = transverse center (blank = 0) · l = length · N = modes · εr = permittivity · σ = wall conductivity. "
+                "x0, y0 = transverse center (blank = 0) · l = length · N = modes · εr = permittivity · σ = sidewall conductivity. "
                 "Geometry in mm, σ in S/m.",
                 className="hint",
             ),
@@ -99,9 +99,18 @@ def _left_panel(d: dict) -> html.Div:
                        dcc.Input(id="nproc", type="number",
                                  value=d.get("nproc", 8),
                                  className="num-input")),
+                _field("Junction σ (S/m)",
+                       dcc.Input(id="junction-sigma", type="text",
+                                 value=d["junction_sigma"], placeholder="PEC",
+                                 style={"width": "112px"})),
             ], className="row"),
+            html.Div("Junction σ applies to all metal end faces. Leave blank for PEC. "
+                     "Mode analysis always uses lossless walls and junctions.", className="hint"),
             html.Div([
                 _cache_field("Coupling cache (C)", "cache-mode", d["cache_mode"]),
+                _cache_field("End-face cache (G)", "surface-cache-mode", d["surface_cache_mode"]),
+            ], className="row", style={"marginTop": "6px"}),
+            html.Div([
                 dcc.Input(id="cache-dir", type="text", value=d["cache_dir"],
                           placeholder="cache directory", className="grow-input"),
                 html.Button("Prune cache", id="prune-cache", n_clicks=0,

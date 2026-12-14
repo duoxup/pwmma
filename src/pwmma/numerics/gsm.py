@@ -52,66 +52,39 @@ def _apply_left_port_propagation_to_SB(SB, p_int, cnp=np):
 
 
 
-def calc_scattering_matrix_sl_elim_l(Csl, zs, zl, *,
-                                     cnp, dtype, conjugate_output=True):
-    """
-    l-side elimination, ONE solve:
-      Solve (I + K_l) * [S_ll, (1/2)S_ls, A^{-1}] = [K_l - I, G, I]
-    then back out S_sl, S_ss via matrix products.
+def _add_wall_term(matrix, inv_sqrt_z, gram, surface_impedance):
+    """Add the dimensionless end-face impedance in the internal wave convention."""
+    # The solver conjugates the assembled junction before cascading. The user
+    # supplies Zs for exp(+j omega t), so the internal solve must use Zs*.
+    matrix += (surface_impedance.conjugate() * inv_sqrt_z[:, None]) * gram * inv_sqrt_z[None, :]
 
-    Inputs:
-      C_sl  : (Ns, Nl)
-      zarr_s: (Ns,)
-      zarr_l: (Nl,)
 
-    Outputs:
-      S_ss: (Nl, Nl)
-      S_sl: (Nl, Ns)
-      S_ls: (Ns, Nl)
-      S_ll: (Ns, Ns)
+def calc_scattering_matrix_sl_elim_l(Csl, zs, zl, *, cnp, dtype, conjugate_output=True,
+                                     gram=None, surface_impedance=0j):
+    """Eliminate the large-port current, including its metal-face boundary.
+
+    H = sqrt(Zs_port) C / sqrt(Zl_port). With u = (b_l - a_l)/2,
+    (I + H.T H + Q) u = H.T a_s - a_l and b_s = a_s - 2 H u.
+    Q is the normalized surface impedance. Transpose is bilinear here.
     """
     ns, nl = Csl.shape
+    inv = 1 / cnp.sqrt(zl)
+    h = cnp.sqrt(zs)[:, None] * Csl * inv[None, :]
+    eye = cnp.eye(nl, dtype=dtype)
+    a = h.T @ h
+    a += eye
+    if gram is not None:
+        _add_wall_term(a, inv, gram, surface_impedance)
 
-    Ds = cnp.sqrt(zs)          # Z_s^{1/2}
-    Dl = cnp.sqrt(zl)          # Z_l^{1/2}
-    Dl_inv = 1.0 / Dl          # Z_l^{-1/2}
-
-    # C_ls = C_sl^T  (Nl, Ns) under current convention (no conjugation)
-    Cls = Csl.T
-
-    # G = Z_l^{-1/2} C_ls Z_s^{1/2}  (Nl x Ns)
-    # H = Z_s^{1/2} C_sl Z_l^{-1/2}  (Ns x Nl)
-    G = (Dl_inv[:, None] * Cls) * Ds[None, :]
-    H = (Ds[:, None] * Csl) * Dl_inv[None, :]
-
-    # K_l = G @ H (Nl x Nl)
-    K = G @ H
-
-    Il = cnp.eye(nl, dtype=dtype)
-    Is = cnp.eye(ns, dtype=dtype)
-
-    A = Il + K
-
-    # One solve with a wide RHS:
-    # RHS = [K - I, G, I]
-    RHS = cnp.concatenate([K - Il, G, Il], axis=1)  # (Nl, 2Nl + Ns)
-    SOL = cnp.linalg.solve(A, RHS)
-
-    S_ll = SOL[:, :nl]
-    XG = SOL[:, nl:nl + ns]          # A^{-1} G
-    Ainv = SOL[:, nl + ns:]          # A^{-1}
-
-    S_ls = 2.0 * XG
-    S_sl = 2.0 * (H @ Ainv)
-    S_ss = Is - 2.0 * (H @ XG)
-    
+    # All columns of the inverse action are needed for S_ll. Reciprocity
+    # gives S_ls by transposition without a second wide right-hand side.
+    x = cnp.linalg.solve(a, eye)
+    s_sl = 2 * (h @ x)
+    s_ss = cnp.eye(ns, dtype=dtype) - s_sl @ h.T
+    s_ll = eye - 2 * x
     if conjugate_output:
-        S_ss = S_ss.conj()
-        S_sl = S_sl.conj()
-        S_ls = S_ls.conj()
-        S_ll = S_ll.conj()
-        
-    return S_ss, S_sl, S_ls, S_ll
+        s_ss, s_sl, s_ll = s_ss.conj(), s_sl.conj(), s_ll.conj()
+    return s_ss, s_sl, s_sl.T, s_ll
 
 
 def calc_scattering_matrix_sl_elim_s(Csl, zs, zl, *,
@@ -163,7 +136,7 @@ def calc_scattering_matrix_sl_elim_s(Csl, zs, zl, *,
     S_sl = 2.0 * YH
     S_ls = 2.0 * (G @ Binv)
     S_ll = -Il + 2.0 * (G @ YH)
-    
+
     if conjugate_output:
         S_ss = S_ss.conj()
         S_sl = S_sl.conj()
@@ -173,18 +146,45 @@ def calc_scattering_matrix_sl_elim_s(Csl, zs, zl, *,
     return S_ss, S_sl, S_ls, S_ll
 
 
-def calc_scattering_matrix(Csl, zs, zl, *, cnp, dtype, conjugate_output=True):
-    """Assemble a contained step or a two-sided common aperture."""
+def _lens_with_loss(w, zs, zl, grams, impedance, cnp, dtype):
+    """Eliminate the common aperture field with a separate load on each side."""
+    # (I+Q)(a-b) + W e = 2a, W.T (a-b) = 0. X=(I+Q)^-1 is block diagonal.
+    n = len(zs)
+    x_blocks = []
+    projected = []
+    for z, gram, rows in zip((zs, zl), grams, (w[:n], w[n:])):
+        eye = cnp.eye(len(z), dtype=dtype)
+        a = eye.copy()
+        _add_wall_term(a, 1 / cnp.sqrt(z), gram, impedance)
+        x = cnp.linalg.solve(a, eye)
+        x_blocks.append(x)
+        projected.append(x @ rows)
+    u = cnp.vstack(projected)
+    s = 2 * u @ cnp.linalg.solve(w.T @ u, u.T)
+    s[:n, :n] -= 2 * x_blocks[0]
+    s[n:, n:] -= 2 * x_blocks[1]
+    s += cnp.eye(len(s), dtype=dtype)
+    return s
+
+
+def calc_scattering_matrix(Csl, zs, zl, *, cnp, dtype, conjugate_output=True,
+                           face_grams=None, surface_impedance=0j):
+    """Assemble a contained step (small first) or a shared lens in port order."""
+    lossy = face_grams is not None and surface_impedance != 0
     if not isinstance(Csl, ApertureProjections):
+        if lossy:
+            return calc_scattering_matrix_sl_elim_l(
+                Csl, zs, zl, cnp=cnp, dtype=dtype, conjugate_output=conjugate_output,
+                gram=face_grams[1], surface_impedance=surface_impedance)
         return calc_scattering_matrix_sl_elim_s(
             Csl, zs, zl, cnp=cnp, dtype=dtype, conjugate_output=conjugate_output)
 
-    # Both ports see the same aperture E, extended by zero onto the metal.
-    # Test H continuity against that real basis. Reciprocity requires a
-    # transpose here, including for evanescent modes with imaginary Z.
     z = cnp.concatenate((zs, zl)).astype(dtype, copy=False)
     w = cnp.vstack(Csl).astype(dtype, copy=False) / cnp.sqrt(z)[:, None]
-    s = 2 * w @ cnp.linalg.solve(w.T @ w, w.T) - cnp.eye(len(z), dtype=dtype)
+    if lossy:
+        s = _lens_with_loss(w, zs, zl, face_grams, surface_impedance, cnp, dtype)
+    else:
+        s = 2 * w @ cnp.linalg.solve(w.T @ w, w.T) - cnp.eye(len(z), dtype=dtype)
     if conjugate_output:
         s = s.conj()
     n = len(zs)
@@ -192,7 +192,8 @@ def calc_scattering_matrix(Csl, zs, zl, *, cnp, dtype, conjugate_output=True):
 
 
 def calc_transition_scattering_matrix(cm, zarr1, zarr2, *, is_contraction,
-                                      cnp, dtype, conjugate_output=True):
+                                      cnp, dtype, conjugate_output=True,
+                                      face_grams=None, surface_impedance=0j):
     """Single-transition S-matrix in chain order (port 1 = wg1, port 2 = wg2).
 
     A shared lens already has separate left/right projections in chain order.
@@ -209,11 +210,12 @@ def calc_transition_scattering_matrix(cm, zarr1, zarr2, *, is_contraction,
     if is_contraction:
         s_ss, s_sl, s_ls, s_ll = calc_scattering_matrix(
             cm.T, zarr2, zarr1, cnp=cnp, dtype=dtype,
-            conjugate_output=conjugate_output)
+            face_grams=None if face_grams is None else face_grams[::-1],
+            surface_impedance=surface_impedance, conjugate_output=conjugate_output)
         return s_ll, s_ls, s_sl, s_ss
     return calc_scattering_matrix(
-        cm, zarr1, zarr2, cnp=cnp, dtype=dtype,
-        conjugate_output=conjugate_output)
+        cm, zarr1, zarr2, cnp=cnp, dtype=dtype, face_grams=face_grams,
+        surface_impedance=surface_impedance, conjugate_output=conjugate_output)
 
 
 def apply_propagation_factors_to_smatrix(
@@ -235,7 +237,7 @@ def apply_propagation_factors_to_smatrix(
       S_ss' = D_s S_ss D_s
     where D_l = diag(p_l), D_s = diag(p_s).
     """
-    
+
     # Apply diagonal scaling without forming diag matrices
     S_ll_p = (p_l[:, None] * S_ll) * p_l[None, :]
     S_ls_p = (p_l[:, None] * S_ls) * p_s[None, :]
@@ -286,23 +288,23 @@ def cascade_generalized_scattering_matrice(SA, SB, *, p_int=None, cnp=np):
     if B11.shape[0] != n_int:
         raise ValueError(f"Internal port size mismatch: A22 is {A22.shape}, B11 is {B11.shape}")
 
-    I = cnp.eye(n_int, dtype=A22.dtype)
+    eye = cnp.eye(n_int, dtype=A22.dtype)
 
     # Redheffer star product (avoid explicit inverse; use solve)
     # S11 = A11 + A12 (I - B11 A22)^{-1} (B11 A21)
-    X = cnp.linalg.solve(I - B11 @ A22, B11 @ A21)
+    X = cnp.linalg.solve(eye - B11 @ A22, B11 @ A21)
     S11 = A11 + A12 @ X
 
     # S12 = A12 (I - B11 A22)^{-1} B12
-    Y = cnp.linalg.solve(I - B11 @ A22, B12)
+    Y = cnp.linalg.solve(eye - B11 @ A22, B12)
     S12 = A12 @ Y
 
     # S21 = B21 (I - A22 B11)^{-1} A21
-    U = cnp.linalg.solve(I - A22 @ B11, A21)
+    U = cnp.linalg.solve(eye - A22 @ B11, A21)
     S21 = B21 @ U
 
     # S22 = B22 + B21 (I - A22 B11)^{-1} (A22 B12)
-    V = cnp.linalg.solve(I - A22 @ B11, A22 @ B12)
+    V = cnp.linalg.solve(eye - A22 @ B11, A22 @ B12)
     S22 = B22 + B21 @ V
 
     return S11, S12, S21, S22

@@ -16,6 +16,12 @@ import numpy as np
 
 logger = logging.getLogger(__name__)
 
+
+def as_numpy(array):
+    """Copy a device array to the host, leaving NumPy arrays and memmaps intact."""
+    return array.get() if hasattr(array, "__cuda_array_interface__") else array
+
+
 # Checks that must all pass for the CuPy GPU backend to be considered usable.
 _GPU_READY_CHECKS = ("cupy_gpu_available", "has_dev_dxg", "nvidia_smi_works")
 

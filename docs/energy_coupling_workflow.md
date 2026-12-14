@@ -57,6 +57,10 @@ config = pwmma.Config(
 
 ## Step 4: Run the Energy Coupling Analysis
 
+This analysis uses real permittivities and PEC sidewalls and end faces.
+The [junction conductivity](junction_surface_loss.md) affects the S-parameter
+sweep only.
+
 ```python
 result = pwmma.analyze_energy_coupling(
     chain,

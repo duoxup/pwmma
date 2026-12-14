@@ -16,6 +16,7 @@ from ..inputs import Transition
 from ..utils import PARTIAL_CIRCULAR_OVERLAP, center_offset, judge_cross_section_containment
 from . import cm_cc, cm_cr, cm_rc, cm_rr
 from .cm_lens import Coupling, lens_projections
+from .fields import _mode_attr_arrays
 
 WGTransition = Transition
 
@@ -303,27 +304,6 @@ def _wrapper_selector(wgt: WGTransition):    #precondition wg1 < wg2
 
 
 #%% Vectorized-path input + kernel registry
-def _mode_attr_arrays(wg):
-    """Per-mode attributes as parallel 1-D numpy arrays — the O(N) "extract
-    once" step for the vectorized path. Reads named attributes off
-    ``wg.mode_info_list`` (does not depend on ``mode_info_array`` column order).
-    """
-    mi = wg.mode_info_list
-    n = len(mi)
-    return {
-        "mode_type": np.fromiter((m.mode_type for m in mi), dtype=int, count=n),
-        "polar_dir": np.fromiter((m.polar_dir for m in mi), dtype=int, count=n),
-        "mode_num1": np.fromiter((m.mode_num1 for m in mi), dtype=int, count=n),
-        "mode_num2": np.fromiter((m.mode_num2 for m in mi), dtype=int, count=n),
-        "kc": np.fromiter((m.kc for m in mi), dtype=float, count=n),
-        "norm_constant": np.fromiter((m.norm_constant for m in mi), dtype=float, count=n),
-        "plus_dir": np.fromiter((m.plus_dir for m in mi), dtype=float, count=n),
-    }
-
-
-# Junction family -> vectorized (N1, N2) real-block kernel. Populated as each
-# closed-form junction is vectorized; families absent here fall back to the
-# serial scalar oracle (currently ('rec', 'cir'): the deferred cm_rc quadrature).
 _VEC_KERNELS = {
     ('rec', 'rec'): cm_rr.block_vectorized,
     ('cir', 'cir'): cm_cc.block_vectorized,

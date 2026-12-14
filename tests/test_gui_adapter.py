@@ -114,6 +114,18 @@ def test_parse_config_no_cache_by_default():
     cfg = A.parse_config({"nproc": 4, "use_gpu": False, "precision": "single"})
     assert cfg.cache.coupling == "off"
     assert cfg.cache.surface_loss == "off"
+    assert cfg.junction_sigma is None
+
+
+def test_parse_junction_conductivity_and_independent_cache():
+    cfg = A.parse_config({"junction_sigma": "4.5e6", "surface_cache_mode": "readwrite"})
+    assert cfg.cache.coupling == "off"
+    assert cfg.cache.surface_loss == "readwrite"
+    assert cfg.junction_sigma == 4.5e6
+    assert A.parse_config({"junction_sigma": " "}).junction_sigma is None
+    for value in ["0", "-2", "nan", "abc"]:
+        with pytest.raises(A.GuiInputError):
+            A.parse_config({"junction_sigma": value})
 
 
 def test_compute_cms_disk_cache_roundtrip(tmp_path):

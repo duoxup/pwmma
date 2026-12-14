@@ -28,6 +28,7 @@ from .spar_model import (
     minus_NdB_band,
     uniform_spar_model,
 )
+from .surface_loss import SurfaceGrams, get_surface_loss_matrices
 
 # Library-level logger. By default does nothing (NullHandler).
 # Users can enable output by configuring the 'pwmma' logger, e.g.:
@@ -66,6 +67,8 @@ __all__ = [
     'CacheConfig',
     # Mid-level: coupling matrix (with caching & config)
     'get_coupling_matrix',
+    'get_surface_loss_matrices',
+    'SurfaceGrams',
     'prune_cache',
     # Utilities
     'detect_gpu_availability',

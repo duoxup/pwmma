@@ -1,5 +1,6 @@
 """Execution and disk-cache settings."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, get_args
@@ -31,3 +32,6 @@ class Config:
     use_gpu: bool = True
     use_double_precision: bool = False
     cache: CacheConfig = field(default_factory=CacheConfig)
+    # S/m, one value for all steps or one per transition of the supplied chain.
+    # None and +inf keep the step PEC independently of the guide wall losses.
+    junction_sigma: float | Sequence[float | None] | None = None

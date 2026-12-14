@@ -142,11 +142,13 @@ def register_callbacks(app):
         State("nproc", "value"),
         State("use-gpu", "value"), State("precision", "value"),
         State("cache-mode", "value"), State("cache-dir", "value"),
+        State("junction-sigma", "value"), State("surface-cache-mode", "value"),
         State("compute-select", "value"), State("sweep-mode", "value"),
         prevent_initial_call=True,
     )
     def _save_default(n, rows, sym, f_start, f_stop, f_n, nproc,
-                      use_gpu, precision, cache_mode, cache_dir, compute, sweep):
+                      use_gpu, precision, cache_mode, cache_dir, junction_sigma,
+                      surface_cache_mode, compute, sweep):
         defaults.save_defaults({
             "rows": [{k: v for k, v in row.items() if k != "_id"} for row in rows],
             "sym": list(sym or []),
@@ -155,6 +157,7 @@ def register_callbacks(app):
             "use_gpu": list(use_gpu or []), "precision": precision,
             "compute": compute, "sweep": sweep_mode_value(sweep),
             "cache_mode": cache_mode, "cache_dir": cache_dir,
+            "junction_sigma": junction_sigma, "surface_cache_mode": surface_cache_mode,
         })
         return n
 
@@ -413,6 +416,7 @@ def register_run_callback(app):
                State("nproc", "value"),
                State("use-gpu", "value"), State("precision", "value"),
                State("cache-mode", "value"), State("cache-dir", "value"),
+               State("junction-sigma", "value"), State("surface-cache-mode", "value"),
                State("compute-select", "value"), State("sweep-mode", "value")],
         background=True,
         running=[(Output("run-button", "disabled"), True, False),
@@ -427,12 +431,13 @@ def register_run_callback(app):
     )
     def _run(set_progress, n_clicks, rows, sym, f_start, f_stop, f_n,
              nproc, use_gpu, precision, cache_mode, cache_dir,
-             compute, sweep):
+             junction_sigma, surface_cache_mode, compute, sweep):
         sweep = sweep_mode_value(sweep)
         form = {"rows": rows, "sym": bool(sym), "f_start": f_start, "f_stop": f_stop,
                 "f_n": f_n, "nproc": nproc,
                 "use_gpu": bool(use_gpu), "precision": precision,
                 "cache_mode": cache_mode, "cache_dir": cache_dir,
+                "junction_sigma": junction_sigma, "surface_cache_mode": surface_cache_mode,
                 "compute": compute, "sweep": sweep}
         adaptive = sweep == "adaptive"
         n_sweeps = sum(compute_selection(compute))
@@ -447,7 +452,7 @@ def register_run_callback(app):
             phase_box["phase"] = phase
             if phase == "cm":
                 set_progress(("cm", "0", bar_max, "led led-cm",
-                              "computing coupling matrices…", bar_cls))
+                              "preparing junction matrices…", bar_cls))
             elif phase == "solving":
                 set_progress(("solving", "0", "1", "led led-sweep",
                               "adaptive sampling…", _BAR_DIM))

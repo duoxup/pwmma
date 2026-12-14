@@ -16,6 +16,7 @@ from typing import BinaryIO, Literal
 import numpy as np
 
 from ..config import CacheConfig, CacheMode
+from ..gpu import as_numpy
 from ..inputs import Transition
 from ..numerics.cm_lens import ApertureProjections, Coupling
 from ..utils import judge_cross_section_containment
@@ -128,7 +129,10 @@ def _cached(
             with _atomic_write(manifest) as stream:
                 stream.write((json.dumps(metadata, sort_keys=True, indent=2) + "\n").encode())
         # Both sides of a common aperture must be published together.
-        array = np.vstack(result) if isinstance(result, ApertureProjections) else result
+        if isinstance(result, ApertureProjections):
+            array = np.vstack([as_numpy(block) for block in result])
+        else:
+            array = as_numpy(result)
         with _atomic_write(target) as stream:
             np.save(stream, np.asarray(array, dtype=np.float64), allow_pickle=False)
     return result

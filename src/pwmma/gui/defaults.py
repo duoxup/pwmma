@@ -20,6 +20,7 @@ BUILTIN_DEFAULTS = {
     "nproc": 8,
     "use_gpu": ["gpu"], "precision": "single",
     "compute": "both", "sweep": "uniform",
+    "junction_sigma": None, "surface_cache_mode": CacheConfig.surface_loss,
     "cache_mode": CacheConfig.coupling, "cache_dir": CacheConfig.directory,
 }
 
