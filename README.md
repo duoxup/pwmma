@@ -90,6 +90,12 @@ For unequal port lengths or different junctions on the two sides, supply
 the full sequence with `sym=False`. Internal field analysis always uses the
 expanded physical chain.
 
+For a large coaxial circular expansion into the centre section, the
+symmetric solver automatically separates
+[azimuthal orders](docs/physical_picture.md#32-azimuthal-orders-at-a-coaxial-circular-expansion)
+on CPU and GPU. An offset rectangular port is fine. If the feed and disk
+axes differ, the solver retains all couplings in the dense system.
+
 ## Off-center waveguide sections
 
 Set each center in the same transverse coordinate system, in metres (millimetres

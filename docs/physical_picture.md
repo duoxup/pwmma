@@ -151,6 +151,42 @@ two nearly equal reflections. Use double precision or compare with the
 explicit full chain when resolving deep transmission nulls.
 Section-by-section field reconstruction uses the expanded physical chain.
 
+### 3.2 Azimuthal orders at a coaxial circular expansion
+
+Suppose the final feed and the centre section are circular and have the
+same transverse centre. Each mode has an integer azimuthal order $q$.
+Integration around the full aperture or metal annulus makes products of
+different orders vanish. In particular,
+
+$$
+C_{ij}=0 \ \text{if}\ q^{(f)}_i\ne q^{(c)}_j,\qquad
+G_{jk}=0 \ \text{if}\ q^{(c)}_j\ne q^{(c)}_k .
+$$
+
+Both angular polarizations, TE and TM modes, and all radial indices of a
+given order stay together. This retains the mixed TE/TM terms. Modal
+impedance and propagation are diagonal, so $H$, $Q$ and both parity
+systems inherit the same separation. With $J_q$ selecting the feed modes
+of order $q$ in their original ordering, the feed reflection is
+
+$$
+R_\pm = \sum_q J_q^T R_{\pm,q} J_q .
+$$
+
+Each $R_{\pm,q}$ follows from the equations in Section 3.1 using only the
+matching rows and columns of $C$ and $G$. An order present only in the
+centre has no incident drive. An order present only in the feed has
+$H_q=0$, giving $R_{+,q}=R_{-,q}=I$ and zero transmission. The cost of
+factoring the lossy centre systems scales with $\sum_q N_{c,q}^3$ over
+shared orders instead of $N_c^3$.
+
+The solver prepares the blocks once per session. It restores the full feed
+ordering **before** coupling to the preceding chain, which can mix orders
+through a rectangular or eccentric junction. A relative displacement of
+the two circles, even a small one, or a supplied coupling matrix with
+cross-order entries selects the dense equations. Small systems also use
+the dense path to avoid per-order dispatch overhead.
+
 ## 4. Physical Meaning of the GSM Blocks
 
 For a section excited from the left by mode $e$:

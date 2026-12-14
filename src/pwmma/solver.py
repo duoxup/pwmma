@@ -22,10 +22,10 @@ from .config import Config
 from .coupling_matrix import get_coupling_matrix, prepare_couplings
 from .gpu import get_array_backend
 from .inputs import Chain
+from .numerics.center import CenterExpansion
 from .numerics.cm_lens import ApertureProjections, Coupling
 from .numerics.gsm import (
     apply_propagation_factors_to_smatrix,
-    calc_center_reflections,
     calc_transition_scattering_matrix,
     cascade_generalized_scattering_matrice,
     loaded_reflection,
@@ -66,12 +66,6 @@ class ChainSolver:
             cms = [get_coupling_matrix(wgt, config) for wgt in transitions]
         self._cms, self._is_contraction = prepare_couplings(
             transitions, cms, cnp=cnp, dtype=self._dtype)
-        # For a contained expansion, the centre load enters the junction
-        # equations directly. Contractions and shared lenses use their GSM.
-        self._center_expansion = (
-            not self._is_contraction[-1]
-            and not isinstance(self._cms[-1], ApertureProjections)
-        )
         self._face_grams = []
         real_dtype = cnp.float64 if config.use_double_precision else cnp.float32
         for transition, sigma in zip(transitions, self._junction_sigma):
@@ -83,20 +77,26 @@ class ChainSolver:
                                   for g in grams)
             self._face_grams.append(faces)
 
+        # The centre expansion incorporates the two loads directly. Retain
+        # only its prepared data, leaving ordinary GSMs for the prefix.
+        self._center = None
+        if (chain.sym and not self._is_contraction[-1]
+                and not isinstance(self._cms[-1], ApertureProjections)):
+            faces = self._face_grams.pop()
+            self._center = CenterExpansion(
+                transitions[-1], self._cms.pop(), None if faces is None else faces[1], cnp=cnp)
+
     def _wall_impedance(self, i, frequency):
-        if self._face_grams[i] is None:
-            return 0j
-        return surface_impedance(frequency, self._junction_sigma[i])
+        sigma = self._junction_sigma[i]
+        return surface_impedance(frequency, sigma) if np.isfinite(sigma) else 0j
 
     def _assemble_at(self, zarr_at_f, ps_at_f, frequency):
         """Return all four backend-device GSM blocks at one frequency."""
         cnp = self._cnp
         prefix = None
-        fold_center = self.chain.sym and self._center_expansion
-        n_steps = len(self._cms) - 1 if fold_center else len(self._cms)
-        for i in range(n_steps):
+        for i, cm in enumerate(self._cms):
             step = calc_transition_scattering_matrix(
-                self._cms[i], zarr_at_f[i], zarr_at_f[i + 1],
+                cm, zarr_at_f[i], zarr_at_f[i + 1],
                 is_contraction=self._is_contraction[i], face_grams=self._face_grams[i],
                 surface_impedance=self._wall_impedance(i, frequency), cnp=cnp, dtype=self._dtype)
             prefix = step if prefix is None else cascade_generalized_scattering_matrice(
@@ -106,12 +106,9 @@ class ChainSolver:
             return apply_propagation_factors_to_smatrix(
                 *prefix, ps_at_f[0], ps_at_f[-1], cnp=cnp)
 
-        if fold_center:
-            grams = self._face_grams[-1]
-            even, odd = calc_center_reflections(
-                self._cms[-1], zarr_at_f[-2], zarr_at_f[-1], ps_at_f[-1], cnp=cnp,
-                gram=None if grams is None else grams[1],
-                surface_impedance=self._wall_impedance(-1, frequency))
+        if self._center is not None:
+            even, odd = self._center.reflections(
+                zarr_at_f[-2], zarr_at_f[-1], ps_at_f[-1], self._wall_impedance(-1, frequency))
             if prefix is not None:
                 # Shift each reflection back across the feed to the prefix.
                 p = ps_at_f[-2]
