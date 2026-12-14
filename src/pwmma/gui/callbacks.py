@@ -39,6 +39,7 @@ def render_chain_rows(rows: list[dict]) -> list:
         def cell(f: str, fl: str, *, i=i, row=row):
             value = row.get(f, 0 if f in ("x0", "y0") else "")
             return dcc.Input(id={"role": "wg-field", "i": i, "f": f}, type="text",
+                             placeholder="PEC" if f == "sigma" else "",
                              debounce=True, value="" if value is None else str(value), style={"flex": fl})
 
         cells = [

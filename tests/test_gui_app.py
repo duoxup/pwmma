@@ -41,6 +41,10 @@ def test_render_chain_rows_builds_inputs_per_row():
     rows = [{"kind": "rec", "a": 7.0, "b": 3.0, "l": 2.0, "N": 24, "er": "1", "sigma": "5.8e7"}]
     children = render_chain_rows(rows)
     assert len(children) == 1
+    sigma = next(c for c in children[0].children
+                 if isinstance(getattr(c, "id", None), dict) and c.id.get("f") == "sigma")
+    assert sigma.value == "5.8e7"
+    assert sigma.placeholder == "PEC"
 
 
 def test_preview_callback_returns_figure():
@@ -508,6 +512,36 @@ def test_gui_junction_loss_changes_spars_only(tmp_path):
     assert not np.allclose(pec["spars"]["s11"], lossy["spars"]["s11"])
     np.testing.assert_array_equal(pec["result"].sections[2].modal_power,
                                   lossy["result"].sections[2].modal_power)
+
+
+def test_gui_pec_matches_infinite_conductivity_and_preserves_power():
+    import numpy as np
+
+    from pwmma.gui.callbacks import compute_payload
+
+    form = _small_chain_form("spars")
+    form.update(precision="double", junction_sigma="PEC")
+    for row in form["rows"]:
+        row["sigma"] = ""
+    pec, error = compute_payload(form, lambda d, t: None)
+    assert error is None
+    s = pec["spars"]
+    power = abs(s["s11"][:, 0, 0])**2 + abs(s["s21"][:, 0, 0])**2
+    np.testing.assert_allclose(power, 1, atol=1e-12, rtol=0)
+
+    form["junction_sigma"] = ""
+    for row in form["rows"]:
+        row["sigma"] = "inf"
+    reference, error = compute_payload(form, lambda d, t: None)
+    assert error is None
+    for key in ("s11", "s12", "s21", "s22"):
+        np.testing.assert_array_equal(s[key], reference["spars"][key])
+
+    form["rows"][0]["sigma"] = "9e9"
+    finite, error = compute_payload(form, lambda d, t: None)
+    assert error is None
+    t = finite["spars"]
+    assert np.all(abs(t["s11"][:, 0, 0])**2 + abs(t["s21"][:, 0, 0])**2 < 1)
 
 
 def test_compute_payload_both_for_two_misaligned_guides():

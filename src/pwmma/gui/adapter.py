@@ -34,6 +34,13 @@ def _positive(value, name: str) -> float:
     return v
 
 
+def _conductivity(value, name: str) -> float:
+    """Use the same PEC notation for waveguide walls and junction faces."""
+    if value is None or str(value).strip().lower() in ("", "pec", "∞"):
+        return np.inf
+    return _positive(value, name)
+
+
 def _parse_er(value) -> complex:
     try:
         return complex(str(value))
@@ -53,7 +60,7 @@ def parse_waveguide(row: dict) -> WG:
         raise GuiInputError(f"'N' must be >= 1, got {n}")
     length = _positive(row.get("l"), "l") * 1e-3
     er = _parse_er(row.get("er", "1"))
-    sigma = _positive(row.get("sigma", 5.8e7), "sigma")
+    sigma = _conductivity(row.get("sigma"), "sidewall σ")
     center = {f: _num(row.get(f) or 0, f) * 1e-3 for f in ("x0", "y0")}
     if not all(np.isfinite(v) for v in center.values()):
         raise GuiInputError("Waveguide centers must be finite.")
@@ -97,8 +104,7 @@ def parse_config(cfg: dict) -> Config:
     precision = str(cfg.get("precision", "single"))
     mode = cfg.get("cache_mode", "off")
     surface_mode = cfg.get("surface_cache_mode", "off")
-    sigma = cfg.get("junction_sigma")
-    sigma = None if sigma is None or not str(sigma).strip() else _positive(sigma, "junction σ")
+    sigma = _conductivity(cfg.get("junction_sigma"), "junction σ")
     directory = cfg.get("cache_dir", CacheConfig.directory)
     try:
         cache = (CacheConfig() if mode == surface_mode == "off"
@@ -110,7 +116,7 @@ def parse_config(cfg: dict) -> Config:
         use_gpu=bool(cfg.get("use_gpu", True)),
         use_double_precision=(precision in ("double", "complex128")),
         cache=cache,
-        junction_sigma=sigma,
+        junction_sigma=None if np.isinf(sigma) else sigma,
     )
 
 

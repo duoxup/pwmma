@@ -178,8 +178,14 @@ solver = pwmma.ChainSolver(chain, rings_only)
 s11, s12, s21, s22 = solver.smatrix_at(32e9)
 ```
 
-A sequence has one entry per transition **as supplied**. The GUI's
-**Junction σ** field applies one value to every step (blank for PEC).
+A sequence has one entry per transition **as supplied**. In the GUI, **σ**
+sets the sidewall conductivity for each waveguide and **Junction σ** sets
+the end-face conductivity for every step. Leave either field blank or type
+`PEC` for a perfect conductor. For an all-PEC model, clear every **σ** cell
+and **Junction σ**. In Python, set `sigma=np.inf` on each guide and use
+`junction_sigma=None`. A finite value such as `9e9` still gives conductor
+loss. Dielectric loss is controlled separately by the permittivity.
+
 Uniform and adaptive S-parameter sweeps include the loss. Modal energy
 analysis always uses lossless materials and PEC boundaries.
 

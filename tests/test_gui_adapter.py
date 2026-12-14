@@ -23,6 +23,27 @@ def test_parse_waveguide_cir_complex_er():
     assert wg.er == pytest.approx(9.2 - 0.5j)
 
 
+@pytest.mark.parametrize("value", [None, "", "  ", "PEC", " pEc ", "inf", "∞", np.inf])
+def test_pec_conductivity_for_walls_and_faces(value):
+    rows = [
+        {"kind": "rec", "a": 7.112, "b": 3.556, "l": 2, "N": 12, "sigma": value},
+        {"kind": "cir", "r": 4.2, "l": 1.5, "N": 20, "sigma": value},
+    ]
+    chain = A.parse_chain(rows, sym=True)
+    assert all(wg.sigma == np.inf for wg in chain.wgs)
+    assert A.parse_config({"junction_sigma": value}).junction_sigma is None
+
+
+def test_conductivities_are_independent_and_finite_values_stay_finite():
+    guide = {"kind": "cir", "r": 4.2, "l": 1.5, "N": 20}
+    chain = A.parse_chain([dict(guide, sigma=""), dict(guide, sigma="9e9")], sym=False)
+    assert [wg.sigma for wg in chain.wgs] == [np.inf, 9e9]
+    assert A.parse_config({"junction_sigma": "4.5e6"}).junction_sigma == 4.5e6
+    for value in ["0", "-1", "-inf", "nan", "abc"]:
+        with pytest.raises(A.GuiInputError, match="sidewall"):
+            A.parse_waveguide(dict(guide, sigma=value))
+
+
 def test_parse_chain_builds_sym_chain():
     rows = [
         {"kind": "rec", "a": 7.112, "b": 3.556, "l": 2.0, "N": 24, "er": "1", "sigma": "5.8e7"},
