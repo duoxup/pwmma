@@ -107,6 +107,16 @@ def _left_panel(d: dict) -> html.Div:
             html.Div("Junction σ applies to all metal end faces. Leave blank or enter PEC for a perfect conductor. "
                      "Mode analysis always uses lossless walls and junctions.", className="hint"),
             html.Div([
+                _field("Port excitation",
+                       dcc.Dropdown(id="excitation-mode", clearable=False,
+                                    options=[{"label": "all", "value": "all"},
+                                             {"label": "0 (first mode)", "value": 0}],
+                                    value=d.get("excitation_mode", "all"),
+                                    style={"width": "165px"})),
+            ], className="row", style={"marginTop": "6px"}),
+            html.Div("Select 0 to reduce the S-parameter solve on centered chains. "
+                     "Uniform sweeps keep all response modes.", className="hint"),
+            html.Div([
                 _cache_field("Coupling cache (C)", "cache-mode", d["cache_mode"]),
                 _cache_field("End-face cache (G)", "surface-cache-mode", d["surface_cache_mode"]),
             ], className="row", style={"marginTop": "6px"}),

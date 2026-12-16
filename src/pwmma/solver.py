@@ -24,6 +24,7 @@ from .gpu import get_array_backend
 from .inputs import Chain
 from .numerics.center import CenterExpansion
 from .numerics.cm_lens import ApertureProjections, Coupling
+from .numerics.excitation import first_mode_basis
 from .numerics.gsm import (
     apply_propagation_factors_to_smatrix,
     calc_transition_scattering_matrix,
@@ -60,12 +61,24 @@ class ChainSolver:
         logger.info('Backend: %s | Precision: %s | Waveguides: %d',
                     backend_name, precision, chain.n_wgs)
 
+        self._junction_sigma = junction_conductivities(config, chain.n_wgs - 1)
+        self._first_only = config.excitation_mode == 0
+        self._rows = None
+        if cms is not None:
+            cms, self._is_contraction = prepare_couplings(
+                chain.transitions, cms, cnp=cnp, dtype=self._dtype)
+        if self._first_only:
+            chain, cms, rows = first_mode_basis(chain, cms, cnp)
+            if rows is not None:
+                self._rows = tuple(cnp.asarray(i) for i in rows)
+                logger.info("First-mode basis sizes: %s", [w.N for w in chain.wgs])
+        self._basis = chain
         transitions = chain.transitions
-        self._junction_sigma = junction_conductivities(config, len(transitions))
         if cms is None:
             cms = [get_coupling_matrix(wgt, config) for wgt in transitions]
-        self._cms, self._is_contraction = prepare_couplings(
-            transitions, cms, cnp=cnp, dtype=self._dtype)
+            cms, self._is_contraction = prepare_couplings(
+                transitions, cms, cnp=cnp, dtype=self._dtype)
+        self._cms = cms
         self._face_grams = []
         real_dtype = cnp.float64 if config.use_double_precision else cnp.float32
         for transition, sigma in zip(transitions, self._junction_sigma):
@@ -91,7 +104,22 @@ class ChainSolver:
         return surface_impedance(frequency, sigma) if np.isfinite(sigma) else 0j
 
     def _assemble_at(self, zarr_at_f, ps_at_f, frequency):
-        """Return all four backend-device GSM blocks at one frequency."""
+        blocks = self._cascade(zarr_at_f, ps_at_f, frequency)
+        if not self._first_only:
+            return blocks
+        if self._rows is None:
+            return tuple(s[:, :1].copy() for s in blocks)
+        # Preserve physical response indices for both incidence directions.
+        result = []
+        for i, s in enumerate(blocks):
+            port = 0 if i < 2 or self.chain.sym else -1
+            column = self._cnp.zeros((self.chain.wgs[port].N, 1), dtype=self._dtype)
+            column[self._rows[port], 0] = s[:, 0]
+            result.append(column)
+        return tuple(result)
+
+    def _cascade(self, zarr_at_f, ps_at_f, frequency):
+        """Return the four GSM blocks in the internal basis."""
         cnp = self._cnp
         prefix = None
         for i, cm in enumerate(self._cms):
@@ -131,16 +159,16 @@ class ChainSolver:
         with threadpool_limits(limits=self.config.nproc):
             # scalar fs -> shape (1, N); take row 0
             zarr = [cnp.asarray(hc.impedance_array(wg, f), dtype=dtype)[0]
-                    for wg in self.chain.wgs]
+                    for wg in self._basis.wgs]
             ps = [cnp.asarray(hc.propagation_factor_array(wg, f), dtype=dtype)[0]
-                  for wg in self.chain.wgs]
+                  for wg in self._basis.wgs]
             return self._assemble_at(zarr, ps, f)
 
     def smatrix_at(self, f: float):
-        """Full generalized S-matrix (s11, s12, s21, s22) at ONE frequency.
+        """Generalized S-matrix (s11, s12, s21, s22) at ONE frequency.
 
         Returns numpy arrays (converted from GPU if needed), each of shape
-        (N_port, N_port) — identical to one frequency slice of ``sweep()``.
+        (N_response, N_incident). With excitation_mode=0, N_incident is one.
         """
         S = self._smatrix_at_dev(float(f))
         if self._cnp is not np:
@@ -148,7 +176,7 @@ class ChainSolver:
         return tuple(S)
 
     def sweep(self, freqs, show_progress: bool = False, progress_callback=None):
-        """Batch sweep: stacked (n_freq, N, N) numpy arrays x 4.
+        """Return four stacked (n_freq, N_response, N_incident) NumPy arrays.
 
         Symmetric chains use even and odd excitations to recover all four blocks.
         """
@@ -158,9 +186,9 @@ class ChainSolver:
         # letting OpenBLAS saturate the machine.
         with threadpool_limits(limits=self.config.nproc):
             zarr_list = [cnp.asarray(hc.impedance_array(wg, freqs), dtype=dtype)
-                         for wg in self.chain.wgs]
+                         for wg in self._basis.wgs]
             ps_list = [cnp.asarray(hc.propagation_factor_array(wg, freqs), dtype=dtype)
-                       for wg in self.chain.wgs]
+                       for wg in self._basis.wgs]
 
         st11, st12, st21, st22 = [], [], [], []
         # The cascade runs serially in this process; cap its BLAS to ~nproc

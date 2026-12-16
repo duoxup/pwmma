@@ -35,3 +35,10 @@ class Config:
     # S/m, one value for all steps or one per transition of the supplied chain.
     # None and +inf keep the step PEC independently of the guide wall losses.
     junction_sigma: float | Sequence[float | None] | None = None
+    # S-parameter incident modes at each external port. Keep all response rows.
+    excitation_mode: Literal[0, "all"] = "all"
+
+    def __post_init__(self) -> None:
+        mode = self.excitation_mode
+        if mode != "all" and not (type(mode) is int and mode == 0):
+            raise ValueError('excitation_mode must be 0 or "all"')

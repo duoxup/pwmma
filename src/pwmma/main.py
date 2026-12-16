@@ -31,6 +31,9 @@ def calc_spars_of_wgchain(wgchain: 'Chain',
     a :class:`~pwmma.ChainSolver` directly when making repeated or
     single-frequency calls (e.g. adaptive sweeps), so the frequency-independent
     setup (coupling matrices, GPU upload) is paid once.
+
+    With ``config.excitation_mode=0``, all four blocks have one incident
+    column and the original response rows. Supply full-basis ``cms`` if used.
     """
     return ChainSolver(wgchain, config, cms=cms).sweep(
         freqs, show_progress=show_progress, progress_callback=progress_callback)

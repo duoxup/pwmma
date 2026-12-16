@@ -19,6 +19,7 @@ BUILTIN_DEFAULTS = {
     "f_start": 28.0, "f_stop": 34.0, "f_n": 61,
     "nproc": 8,
     "use_gpu": ["gpu"], "precision": "single",
+    "excitation_mode": "all",
     "compute": "both", "sweep": "uniform",
     "junction_sigma": None, "surface_cache_mode": CacheConfig.surface_loss,
     "cache_mode": CacheConfig.coupling, "cache_dir": CacheConfig.directory,

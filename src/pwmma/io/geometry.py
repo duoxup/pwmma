@@ -17,8 +17,13 @@ def _nm(metres: float) -> int:
 
 def _section(wg: WG) -> dict:
     if wg.cross_tag == "cir":
-        return {"shape": "circular", "radius": _nm(wg.r)}
-    return {"shape": "rectangular", "a": _nm(wg.a), "b": _nm(wg.b)}
+        section = {"shape": "circular", "radius": _nm(wg.r)}
+    else:
+        section = {"shape": "rectangular", "a": _nm(wg.a), "b": _nm(wg.b)}
+    # Filtered modes are prefixes only within the same reflection sectors.
+    if hasattr(wg, "_pwmma_sectors"):
+        section["sectors"] = wg._pwmma_sectors
+    return section
 
 
 def geometry_metadata(transition: Transition) -> dict:

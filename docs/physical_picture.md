@@ -187,6 +187,29 @@ the two circles, even a small one, or a supplied coupling matrix with
 cross-order entries selects the dense equations. Small systems also use
 the dense path to avoid per-order dispatch overhead.
 
+### 3.3 First-mode incidence and transverse reflections
+
+Co-centred circles and axis-aligned rectangles share two transverse mirror
+planes. Label the resulting four symmetry sectors by the two bits
+$(m \bmod 2,n \bmod 2)$ of a rectangular mode. In this convention the
+matching circular sectors are
+
+| Circular potential | Sector |
+|---|---|
+| TE cosine or TM sine | $(q \bmod 2,0)$ |
+| TE sine or TM cosine | $((q+1) \bmod 2,1)$ |
+
+The difference between TE and TM follows from the transverse rotation in
+the TE electric field. Products across distinct sectors integrate to zero
+in both the aperture overlap and the end-face Gram matrix. Scalar wall
+conductivities and uniform isotropic media preserve these symmetries.
+
+For example, a rectangular TE$_{10}$ input drives the $(1,0)$ sector.
+It includes all rectangular modes with odd $m$ and even $n$, plus the
+odd-$q$ circular TE cosine and TM sine modes within the original truncation.
+The solver checks the actual first mode at each port and takes the union
+of their sectors.
+
 ## 4. Physical Meaning of the GSM Blocks
 
 For a section excited from the left by mode $e$:

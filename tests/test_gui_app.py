@@ -30,7 +30,7 @@ def test_layout_has_core_component_ids():
                      "save-default", "structure-preview", "sparam-graph", "energy-graph",
                      "status", "run-led", "run-status", "run-progress", "config-summary",
                      "mode-type-filter", "m-filter", "n-filter", "ef-lo", "ef-hi",
-                     "junction-sigma", "surface-cache-mode",
+                     "junction-sigma", "surface-cache-mode", "excitation-mode",
                      "compute-select", "cache-mode", "cache-dir", "prune-cache", "prune-status",
                      "spars-controls", "spars-out-modes", "spars-in-modes"]:
         assert required in ids, f"missing component id {required}"
@@ -495,6 +495,44 @@ def test_compute_payload_spars_only_skips_energy():
     assert progress[-1] == (3, 3)  # a single sweep, not 2 * n
 
 
+def test_gui_first_mode_preserves_uniform_response_and_energy_modes():
+    import numpy as np
+
+    from pwmma.gui.callbacks import compute_payload
+
+    form = _small_chain_form("both")
+    form.update(precision="double", junction_sigma="4.5e6")
+    full, error = compute_payload(form, lambda d, t: None)
+    assert error is None
+    form["excitation_mode"] = 0
+    first, error = compute_payload(form, lambda d, t: None)
+    assert error is None
+    assert first["n_in"] == 1 and first["n_out"] == full["n_out"] == 12
+    for key in ("s11", "s12", "s21", "s22"):
+        np.testing.assert_allclose(first["spars"][key], full["spars"][key][..., :1], atol=1e-11)
+    np.testing.assert_array_equal(first["result"].sections[2].modal_power,
+                                  full["result"].sections[2].modal_power)
+
+
+def test_gui_port_setting_roundtrip_and_mode_controls(monkeypatch, tmp_path):
+    from pwmma.gui import defaults
+    from pwmma.gui.app import create_app
+
+    monkeypatch.setattr(defaults, "_PATH", tmp_path / "settings.json")
+    app = create_app()
+    assert app.layout()["excitation-mode"].value == "all"
+    save = app.callback_map["save-tick.data"]
+    values = {"chain-store": _small_chain_form("spars")["rows"], "excitation-mode": 0}
+    save["callback"].__wrapped__(1, *(values.get(s["id"]) for s in save["state"]))
+    assert defaults.load_defaults()["excitation_mode"] == 0
+    assert app.layout()["excitation-mode"].value == 0
+    options = next(v for k, v in app.callback_map.items() if "spars-in-modes.options" in k)
+    out, inc, disable_out, disable_in, selection = options["callback"].__wrapped__(
+        {"sweep": "uniform", "n_in": 1, "n_out": 12})
+    assert len(out) == 12 and len(inc) == 1
+    assert disable_in and not disable_out and selection == [0]
+
+
 def test_gui_junction_loss_changes_spars_only(tmp_path):
     import numpy as np
 
@@ -644,6 +682,23 @@ def test_compute_payload_adaptive_spars_only():
     assert payload["n_in"] == payload["n_out"] == 1
     import plotly.graph_objects as go
     assert isinstance(render_spars(payload), go.Figure)
+
+
+def test_gui_adaptive_uses_first_mode_basis(monkeypatch):
+    from pwmma.gui import adapter
+    from pwmma.gui.callbacks import compute_payload
+
+    original = adapter.run_adaptive_spars
+
+    def check(solver, freqs, **kwargs):
+        assert solver._basis.wgs[0].N < solver.chain.wgs[0].N
+        return original(solver, freqs, **kwargs)
+
+    monkeypatch.setattr(adapter, "run_adaptive_spars", check)
+    form = dict(_adaptive_form("spars"), excitation_mode=0)
+    payload, error = compute_payload(form, lambda d, t: None)
+    assert error is None
+    assert payload["spars_model"]["n_solves"] >= form["f_n"]
 
 
 def test_compute_payload_adaptive_energy_only_runs_on_afs_grid():

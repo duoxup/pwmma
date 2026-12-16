@@ -90,6 +90,34 @@ For unequal port lengths or different junctions on the two sides, supply
 the full sequence with `sym=False`. Internal field analysis always uses the
 expanded physical chain.
 
+## Port excitation and symmetry
+
+Use **Solver settings → Port excitation** in the GUI or set
+`Config.excitation_mode` in Python. The default `"all"` returns every
+incident column. Integer `0` excites the first mode at each external port.
+
+```python
+config = pwmma.Config(excitation_mode=0, use_gpu=True, junction_sigma=4.5e6)
+solver = pwmma.ChainSolver(chain, config)
+s11, s12, s21, s22 = solver.sweep(freqs)
+reflection = s11[:, 0, 0]
+transmission = s21[:, 0, 0]
+```
+
+With `0`, each block has shape `(n_freqs, N_response, 1)` or
+`(N_response, 1)` for `smatrix_at`. Response indices keep their original
+numbering. S11 and S12 use port 1 rows, S21 and S22 use port 2 rows.
+The GUI allows all response modes in a uniform sweep. Adaptive plots show
+the first-mode pair. Energy analysis retains its independent excitation
+argument and the full physical mode list.
+
+On a centered chain the solver keeps the transverse reflection sectors of
+both incident modes, including their higher-order and evanescent modes.
+Keep the original truncations `N`. A relative offset, an empty sector in
+an intermediate guide, or supplied coupling matrices that mix retained and
+excluded modes beyond FP64 roundoff cause a full-basis solve with the same
+single-column output. Supply `cms=` in the original mode numbering.
+
 For a large coaxial circular expansion into the centre section, the
 symmetric solver automatically separates
 [azimuthal orders](docs/physical_picture.md#32-azimuthal-orders-at-a-coaxial-circular-expansion)
@@ -325,6 +353,8 @@ parameter studies, disable disk caching. Translating the entire junction preserv
 the key. Length, permittivity, conductivity, frequency, mode counts and compute
 device are excluded. Algorithm and basis revisions live under the geometry
 directory, so a change to one integration rule can invalidate just its family.
+Reduced bases include their reflection sectors in the geometry key. C and G
+prefix reuse stays within the same basis.
 
 ```text
 geometry.json
@@ -394,7 +424,7 @@ logging.basicConfig(format='%(name)s [%(levelname)s] %(message)s')
 
 | Symbol | Key fields |
 |--------|-----------|
-| `Config(nproc, use_gpu, use_double_precision, cache, junction_sigma)` | BLAS thread budget, compute device, solver precision, disk cache and end-face conductivity |
+| `Config(nproc, use_gpu, use_double_precision, cache, junction_sigma, excitation_mode)` | BLAS thread budget, device, solver precision, cache, end-face conductivity and incident modes |
 | `CacheConfig(directory, coupling, surface_loss)` | Matrix cache location and per-family policies |
 
 ### Mid-level numerical API (`pwmma.numerics`)

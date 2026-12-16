@@ -109,15 +109,16 @@ def parse_config(cfg: dict) -> Config:
     try:
         cache = (CacheConfig() if mode == surface_mode == "off"
                  else CacheConfig(directory, coupling=mode, surface_loss=surface_mode))
+        return Config(
+            nproc=int(cfg.get("nproc", 8)),
+            use_gpu=bool(cfg.get("use_gpu", True)),
+            use_double_precision=(precision in ("double", "complex128")),
+            cache=cache,
+            junction_sigma=None if np.isinf(sigma) else sigma,
+            excitation_mode=cfg.get("excitation_mode", "all"),
+        )
     except ValueError as exc:
         raise GuiInputError(str(exc)) from exc
-    return Config(
-        nproc=int(cfg.get("nproc", 8)),
-        use_gpu=bool(cfg.get("use_gpu", True)),
-        use_double_precision=(precision in ("double", "complex128")),
-        cache=cache,
-        junction_sigma=None if np.isinf(sigma) else sigma,
-    )
 
 
 def compute_cms(chain, config):

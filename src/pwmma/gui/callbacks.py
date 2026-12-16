@@ -140,21 +140,21 @@ def register_callbacks(app):
         Input("save-default", "n_clicks"),
         State("chain-store", "data"), State("sym", "value"),
         State("f-start", "value"), State("f-stop", "value"), State("f-n", "value"),
-        State("nproc", "value"),
+        State("nproc", "value"), State("excitation-mode", "value"),
         State("use-gpu", "value"), State("precision", "value"),
         State("cache-mode", "value"), State("cache-dir", "value"),
         State("junction-sigma", "value"), State("surface-cache-mode", "value"),
         State("compute-select", "value"), State("sweep-mode", "value"),
         prevent_initial_call=True,
     )
-    def _save_default(n, rows, sym, f_start, f_stop, f_n, nproc,
+    def _save_default(n, rows, sym, f_start, f_stop, f_n, nproc, excitation_mode,
                       use_gpu, precision, cache_mode, cache_dir, junction_sigma,
                       surface_cache_mode, compute, sweep):
         defaults.save_defaults({
             "rows": [{k: v for k, v in row.items() if k != "_id"} for row in rows],
             "sym": list(sym or []),
             "f_start": f_start, "f_stop": f_stop, "f_n": f_n,
-            "nproc": nproc,
+            "nproc": nproc, "excitation_mode": excitation_mode,
             "use_gpu": list(use_gpu or []), "precision": precision,
             "compute": compute, "sweep": sweep_mode_value(sweep),
             "cache_mode": cache_mode, "cache_dir": cache_dir,
@@ -290,8 +290,8 @@ def compute_payload(form: dict, progress_callback, status_callback=None):
     """Pure compute step used by the background callback. Returns (payload, error_str).
 
     ``form["compute"]`` selects which sweeps run ("both" / "spars" / "energy");
-    a missing value means both. Coupling matrices are computed once and shared by
-    whichever sweeps run. ``status_callback(phase)`` (optional) is called with
+    a missing value means both. Full-basis sweeps share coupling matrices.
+    ``status_callback(phase)`` (optional) is called with
     ``"cm"`` before the coupling-matrix computation and ``"sweep"`` before the
     frequency sweeps, so the UI can show the current phase. The skipped result
     type is stored as ``None``.
@@ -308,7 +308,12 @@ def compute_payload(form: dict, progress_callback, status_callback=None):
     try:
         if status_callback:
             status_callback("cm")
-        cms = adapter.compute_cms(chain, cfg)
+        # Reuse full C for mode analysis. With S only, the solver can build
+        # the smaller matrices directly for first-mode incidence.
+        cms = adapter.compute_cms(chain, cfg) if do_energy else None
+        solver = None
+        if do_spars or sweep == "adaptive":
+            solver = adapter.make_solver(chain, cfg, cms=cms)
         result = None
         spars = None
         spars_model = None
@@ -319,7 +324,6 @@ def compute_payload(form: dict, progress_callback, status_callback=None):
             # (S11-driven refinement seeded by the uniform grid); energy then
             # reuses its final grid (one grid per run). The S-parameter model
             # is kept in the payload only when S-parameters were requested.
-            solver = adapter.make_solver(chain, cfg, cms=cms)
             if status_callback:
                 status_callback("solving")
             spars_model = adapter.run_adaptive_spars(
@@ -340,7 +344,6 @@ def compute_payload(form: dict, progress_callback, status_callback=None):
             if not do_spars:
                 spars_model = None          # sampler byproduct, not requested
         else:
-            solver = adapter.make_solver(chain, cfg, cms=cms) if do_spars else None
             if status_callback:
                 status_callback("sweep")
             n = len(freqs)
@@ -414,7 +417,7 @@ def register_run_callback(app):
         inputs=Input("run-button", "n_clicks"),
         state=[State("chain-store", "data"), State("sym", "value"),
                State("f-start", "value"), State("f-stop", "value"), State("f-n", "value"),
-               State("nproc", "value"),
+               State("nproc", "value"), State("excitation-mode", "value"),
                State("use-gpu", "value"), State("precision", "value"),
                State("cache-mode", "value"), State("cache-dir", "value"),
                State("junction-sigma", "value"), State("surface-cache-mode", "value"),
@@ -431,11 +434,11 @@ def register_run_callback(app):
         prevent_initial_call=True,
     )
     def _run(set_progress, n_clicks, rows, sym, f_start, f_stop, f_n,
-             nproc, use_gpu, precision, cache_mode, cache_dir,
+             nproc, excitation_mode, use_gpu, precision, cache_mode, cache_dir,
              junction_sigma, surface_cache_mode, compute, sweep):
         sweep = sweep_mode_value(sweep)
         form = {"rows": rows, "sym": bool(sym), "f_start": f_start, "f_stop": f_stop,
-                "f_n": f_n, "nproc": nproc,
+                "f_n": f_n, "nproc": nproc, "excitation_mode": excitation_mode,
                 "use_gpu": bool(use_gpu), "precision": precision,
                 "cache_mode": cache_mode, "cache_dir": cache_dir,
                 "junction_sigma": junction_sigma, "surface_cache_mode": surface_cache_mode,
@@ -666,6 +669,7 @@ def register_plot_callbacks(app):
 
     @app.callback(Output("spars-out-modes", "options"), Output("spars-in-modes", "options"),
                   Output("spars-out-modes", "disabled"), Output("spars-in-modes", "disabled"),
+                  Output("spars-in-modes", "value"),
                   Input("result-store", "data"))
     def _spars_mode_options(data):
         # keep >= 1 option so the default [0] selection always stays valid
@@ -675,7 +679,7 @@ def register_plot_callbacks(app):
         adaptive = (data or {}).get("sweep") == "adaptive"
         return ([{"label": str(i), "value": i} for i in range(n_out)],
                 [{"label": str(j), "value": j} for j in range(n_in)],
-                adaptive, adaptive)
+                adaptive, adaptive or n_in == 1, [0] if adaptive or n_in == 1 else no_update)
 
     @app.callback(Output("sparam-graph", "figure"),
                   Input("result-store", "data"),
