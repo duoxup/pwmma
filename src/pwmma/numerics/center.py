@@ -6,7 +6,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from ..utils import center_offset
+from .coaxial import orders, preserves_orders
 from .gsm import calc_center_reflections
 
 # Below these dense system sizes, dispatching a solve per order costs more
@@ -22,28 +22,18 @@ class _OrderBlock(NamedTuple):
     gram: np.ndarray | None
 
 
-def _orders(guide):
-    return np.fromiter((m.mode_num1 for m in guide.mode_info_list), dtype=int, count=guide.N)
-
-
 def _azimuthal_blocks(transition, cm, gram, cnp):
     """Pack the orders shared by two coaxial circles once, in the solver backend."""
     feed, center = transition.wg1, transition.wg2
-    if feed.cross_tag != "cir" or center.cross_tag != "cir" or center_offset(feed, center) != (0, 0):
-        return None
-
     # PEC can already eliminate the centre modes on the smaller side.
     size = center.N if gram is not None else min(feed.N, center.N)
     if size < (_MIN_CPU_SIZE if cnp is np else _MIN_GPU_SIZE):
         return None
 
-    qf, qc = _orders(feed), _orders(center)
-    # A caller may supply a coupling matrix that breaks the geometric symmetry.
-    # The analytical coaxial kernel gives exact zeros between different orders.
-    different = cnp.asarray(qf)[:, None] != cnp.asarray(qc)[None, :]
-    if cnp.any(different & (cm != 0)):
+    if not preserves_orders(feed, center, cm, cnp):
         return None
 
+    qf, qc = orders(feed), orders(center)
     blocks = []
     for q in np.intersect1d(qf, qc):
         i = cnp.asarray(np.flatnonzero(qf == q))

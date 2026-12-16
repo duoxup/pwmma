@@ -118,11 +118,12 @@ an intermediate guide, or supplied coupling matrices that mix retained and
 excluded modes beyond FP64 roundoff cause a full-basis solve with the same
 single-column output. Supply `cms=` in the original mode numbering.
 
-For a large coaxial circular expansion into the centre section, the
-symmetric solver automatically separates
+With either setting, the CPU and GPU solvers automatically separate
 [azimuthal orders](docs/physical_picture.md#32-azimuthal-orders-at-a-coaxial-circular-expansion)
-on CPU and GPU. An offset rectangular port is fine. If the feed and disk
-axes differ, the solver retains all couplings in the dense system.
+in sufficiently large runs of coaxial circular guides. A chain can contain
+several runs of any length, including contractions, equal radii and
+dielectric changes. Each rectangular or eccentric junction ends a run.
+This optimization works for both `sym=True` and `sym=False`.
 
 ## Off-center waveguide sections
 

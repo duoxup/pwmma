@@ -24,6 +24,7 @@ from .gpu import get_array_backend
 from .inputs import Chain
 from .numerics.center import CenterExpansion
 from .numerics.cm_lens import ApertureProjections, Coupling
+from .numerics.coaxial import prepare_runs
 from .numerics.excitation import first_mode_basis
 from .numerics.gsm import (
     apply_propagation_factors_to_smatrix,
@@ -90,11 +91,24 @@ class ChainSolver:
                                   for g in grams)
             self._face_grams.append(faces)
 
-        # The centre expansion incorporates the two loads directly. Retain
-        # only its prepared data, leaving ordinary GSMs for the prefix.
+        # An entire coaxial suffix can absorb the mirror loads. Other runs
+        # connect to the ordinary cascade as two-port networks.
+        self._runs = {}
+        self._center_run = None
+        self._prefix_end = len(transitions)
+        for run in prepare_runs(chain, self._cms, self._face_grams, self._is_contraction, cnp):
+            if chain.sym and run.stop == len(transitions):
+                self._center_run = run
+                self._prefix_end = run.start
+            else:
+                self._runs[run.start] = run
+            for i in range(run.start, run.stop):
+                self._cms[i] = self._face_grams[i] = None
+
         self._center = None
-        if (chain.sym and not self._is_contraction[-1]
+        if (chain.sym and self._center_run is None and not self._is_contraction[-1]
                 and not isinstance(self._cms[-1], ApertureProjections)):
+            self._prefix_end -= 1
             faces = self._face_grams.pop()
             self._center = CenterExpansion(
                 transitions[-1], self._cms.pop(), None if faces is None else faces[1], cnp=cnp)
@@ -102,6 +116,9 @@ class ChainSolver:
     def _wall_impedance(self, i, frequency):
         sigma = self._junction_sigma[i]
         return surface_impedance(frequency, sigma) if np.isfinite(sigma) else 0j
+
+    def _run_walls(self, run, frequency):
+        return [self._wall_impedance(i, frequency) for i in range(run.start, run.stop)]
 
     def _assemble_at(self, zarr_at_f, ps_at_f, frequency):
         blocks = self._cascade(zarr_at_f, ps_at_f, frequency)
@@ -122,29 +139,37 @@ class ChainSolver:
         """Return the four GSM blocks in the internal basis."""
         cnp = self._cnp
         prefix = None
-        for i, cm in enumerate(self._cms):
-            step = calc_transition_scattering_matrix(
-                cm, zarr_at_f[i], zarr_at_f[i + 1],
-                is_contraction=self._is_contraction[i], face_grams=self._face_grams[i],
-                surface_impedance=self._wall_impedance(i, frequency), cnp=cnp, dtype=self._dtype)
+        i = 0
+        while i < self._prefix_end:
+            run = self._runs.get(i)
+            if run is not None:
+                step = run.scattering(zarr_at_f, ps_at_f, self._run_walls(run, frequency))
+            else:
+                step = calc_transition_scattering_matrix(
+                    self._cms[i], zarr_at_f[i], zarr_at_f[i + 1],
+                    is_contraction=self._is_contraction[i], face_grams=self._face_grams[i],
+                    surface_impedance=self._wall_impedance(i, frequency), cnp=cnp, dtype=self._dtype)
             prefix = step if prefix is None else cascade_generalized_scattering_matrice(
                 prefix, step, p_int=ps_at_f[i], cnp=cnp)
+            i = run.stop if run is not None else i + 1
 
         if not self.chain.sym:
             return apply_propagation_factors_to_smatrix(
                 *prefix, ps_at_f[0], ps_at_f[-1], cnp=cnp)
 
-        if self._center is not None:
+        if self._center_run is not None:
+            even, odd = self._center_run.reflections(
+                zarr_at_f, ps_at_f, self._run_walls(self._center_run, frequency))
+        elif self._center is not None:
             even, odd = self._center.reflections(
                 zarr_at_f[-2], zarr_at_f[-1], ps_at_f[-1], self._wall_impedance(-1, frequency))
-            if prefix is not None:
-                # Shift each reflection back across the feed to the prefix.
-                p = ps_at_f[-2]
-                even = loaded_reflection(prefix, p[:, None] * even * p[None, :], cnp=cnp)
-                odd = loaded_reflection(prefix, p[:, None] * odd * p[None, :], cnp=cnp)
         else:
             even = loaded_reflection(prefix, ps_at_f[-1], cnp=cnp)
             odd = loaded_reflection(prefix, -ps_at_f[-1], cnp=cnp)
+        if prefix is not None and self._prefix_end < self._basis.n_wgs - 1:
+            p = ps_at_f[self._prefix_end]
+            even = loaded_reflection(prefix, p[:, None] * even * p[None, :], cnp=cnp)
+            odd = loaded_reflection(prefix, p[:, None] * odd * p[None, :], cnp=cnp)
 
         reflection = (even + odd) * 0.5
         transmission = (even - odd) * 0.5

@@ -16,7 +16,8 @@ def _apply_left_port_propagation_to_SB(SB, p_int, cnp=np):
     Shift SB's left port reference plane by a propagation segment with one-way factor P.
 
     If p_int is 1D: treat P = diag(p_int) (diagonal, per-mode propagation).
-    If p_int is 2D: treat p_int itself as P (general matrix).
+    A 2D p_int is a general matrix for a single network, or a batch of
+    diagonal factors if the GSM blocks carry a leading order axis.
 
     Transformation:
       B11' = P B11 P
@@ -32,12 +33,12 @@ def _apply_left_port_propagation_to_SB(SB, p_int, cnp=np):
 
     P = cnp.asarray(p_int)
 
-    if P.ndim == 1:
-        # diagonal P = diag(p)
+    if P.ndim == 1 or (P.ndim == 2 and B11.ndim == 3):
+        # One diagonal propagator per network, including batches of orders.
         p = P
-        B11p = (p[:, None] * B11) * p[None, :]
-        B12p = p[:, None] * B12
-        B21p = B21 * p[None, :]
+        B11p = (p[..., :, None] * B11) * p[..., None, :]
+        B12p = p[..., :, None] * B12
+        B21p = B21 * p[..., None, :]
         B22p = B22
     elif P.ndim == 2:
         # general matrix P
@@ -56,13 +57,24 @@ def _add_wall_term(matrix, inv_sqrt_z, gram, surface_impedance):
     """Add the dimensionless end-face impedance in the internal wave convention."""
     # The solver conjugates the assembled junction before cascading. The user
     # supplies Zs for exp(+j omega t), so the internal solve must use Zs*.
-    matrix += (surface_impedance.conjugate() * inv_sqrt_z[:, None]) * gram * inv_sqrt_z[None, :]
+    scale = surface_impedance.conjugate() * inv_sqrt_z[..., :, None]
+    matrix += scale * gram * inv_sqrt_z[..., None, :]
 
 
 def _normalized_coupling(cm, zs, zl, cnp):
     """Return H and the large-port normalization used by the wall term."""
     inv = 1 / cnp.sqrt(zl)
-    return cnp.sqrt(zs)[:, None] * cm * inv[None, :], inv
+    return cnp.sqrt(zs)[..., :, None] * cm * inv[..., None, :], inv
+
+
+def _large_side_kernel(cm, zs, zl, gram, surface_impedance, cnp, identity=None):
+    h, inv = _normalized_coupling(cm, zs, zl, cnp)
+    kernel = h.swapaxes(-1, -2) @ h
+    if identity is not None:
+        kernel += identity
+    if gram is not None:
+        _add_wall_term(kernel, inv, gram, surface_impedance)
+    return h, kernel
 
 
 def calc_scattering_matrix_sl_elim_l(Csl, zs, zl, *, cnp, dtype, conjugate_output=True,
@@ -73,23 +85,34 @@ def calc_scattering_matrix_sl_elim_l(Csl, zs, zl, *, cnp, dtype, conjugate_outpu
     (I + H.T H + Q) u = H.T a_s - a_l and b_s = a_s - 2 H u.
     Q is the normalized surface impedance. Transpose is bilinear here.
     """
-    ns, nl = Csl.shape
-    h, inv = _normalized_coupling(Csl, zs, zl, cnp)
+    ns, nl = Csl.shape[-2:]
     eye = cnp.eye(nl, dtype=dtype)
-    a = h.T @ h
-    a += eye
-    if gram is not None:
-        _add_wall_term(a, inv, gram, surface_impedance)
+    h, a = _large_side_kernel(Csl, zs, zl, gram, surface_impedance, cnp, identity=eye)
 
     # All columns of the inverse action are needed for S_ll. Reciprocity
     # gives S_ls by transposition without a second wide right-hand side.
-    x = cnp.linalg.solve(a, eye)
+    x = cnp.linalg.solve(a, cnp.broadcast_to(eye, a.shape) if a.ndim > 2 else eye)
     s_sl = 2 * (h @ x)
-    s_ss = cnp.eye(ns, dtype=dtype) - s_sl @ h.T
+    s_ss = cnp.eye(ns, dtype=dtype) - s_sl @ h.swapaxes(-1, -2)
     s_ll = eye - 2 * x
     if conjugate_output:
         s_ss, s_sl, s_ll = s_ss.conj(), s_sl.conj(), s_ll.conj()
-    return s_ss, s_sl, s_sl.T, s_ll
+    return s_ss, s_sl, s_sl.swapaxes(-1, -2), s_ll
+
+
+def loaded_expansion(cm, zs, zl, load, *, cnp, gram, surface_impedance):
+    """Solve batched expansions with dense loads in the internal wave convention.
+
+    For a general load L, I-L must multiply the current on the left before
+    projection through H. The two mirror parities share H and the kernel.
+    """
+    h, kernel = _large_side_kernel(cm, zs, zl, gram, surface_impedance, cnp)
+    eye = cnp.eye(h.shape[-1], dtype=h.dtype)
+    diff = eye - load
+    system = eye + load + kernel @ diff
+    rhs = cnp.broadcast_to(h.swapaxes(-1, -2), system.shape[:-1] + (h.shape[-2],))
+    u = cnp.linalg.solve(system, rhs)
+    return cnp.eye(h.shape[-2], dtype=h.dtype) - 2 * (h @ (diff @ u))
 
 
 def calc_center_reflections(cm, zs, zl, p, *, cnp, gram=None, surface_impedance=0j):
@@ -276,7 +299,7 @@ def loaded_reflection(s, load, *, cnp):
     else:
         feedback = load @ s22
         rhs = load @ s21
-    return s11 + s12 @ cnp.linalg.solve(cnp.eye(len(s22), dtype=s22.dtype) - feedback, rhs)
+    return s11 + s12 @ cnp.linalg.solve(cnp.eye(s22.shape[-1], dtype=s22.dtype) - feedback, rhs)
 
 
 def apply_propagation_factors_to_smatrix(
@@ -325,7 +348,8 @@ def cascade_generalized_scattering_matrice(SA, SB, *, p_int=None, cnp=np):
       p_int:
         - None: direct connection
         - 1D array (n_int,): per-mode one-way propagation factor p (P=diag(p))
-        - 2D array (n_int, n_int): general propagation matrix P
+        - 2D array (n_int, n_int): general propagation matrix P for a single GSM
+        - 2D array (orders, n_int): diagonal factors for a batch of GSMs
 
     Returns:
       S_total = (S11, S12, S21, S22)
@@ -348,17 +372,17 @@ def cascade_generalized_scattering_matrice(SA, SB, *, p_int=None, cnp=np):
         B11, B12, B21, B22 = _apply_left_port_propagation_to_SB((B11, B12, B21, B22), p_int, cnp=cnp)
 
     # Internal port dimension consistency check (lightweight)
-    n_int = A22.shape[0]
-    if B11.shape[0] != n_int:
+    n_int = A22.shape[-1]
+    if B11.shape[-1] != n_int:
         raise ValueError(f"Internal port size mismatch: A22 is {A22.shape}, B11 is {B11.shape}")
 
     # Internal waves incident on A and B satisfy
     # u = B11 v + B12 a_right,  v = A21 a_left + A22 u.
     # Eliminate v and solve for u = X a_left + Y a_right in one factorization.
-    rhs = cnp.concatenate((B11 @ A21, B12), axis=1)
+    rhs = cnp.concatenate((B11 @ A21, B12), axis=-1)
     response = cnp.linalg.solve(cnp.eye(n_int, dtype=A22.dtype) - B11 @ A22, rhs)
-    n_left = A21.shape[1]
-    X, Y = response[:, :n_left], response[:, n_left:]
+    n_left = A21.shape[-1]
+    X, Y = response[..., :n_left], response[..., n_left:]
 
     S11 = A11 + A12 @ X
     S12 = A12 @ Y

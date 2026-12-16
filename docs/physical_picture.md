@@ -187,7 +187,33 @@ the two circles, even a small one, or a supplied coupling matrix with
 cross-order entries selects the dense equations. Small systems also use
 the dense path to avoid per-order dispatch overhead.
 
-### 3.3 First-mode incidence and transverse reflections
+### 3.3 Cascading consecutive coaxial steps
+
+Every diagonal propagator and each of the four junction blocks preserve
+$q$ between coaxial circular sections. Matrix products and the internal
+linear solve in a Redheffer cascade therefore separate by order. The solver
+can cascade an arbitrary number of steps within each order. It restores
+the two dense port bases at the boundaries of each run. A rectangular or
+eccentric step can then mix orders before the next run begins.
+
+If a run ends at a mirror plane, start with the two diagonal loads from
+Section 3.1. For step $i$ and order $q$, write $L$ for the reflection of
+the remaining sections at its right port. The reflection at its left port
+is
+
+$$
+R_{i,q}=S_{11,q}+S_{12,q}(I-L S_{22,q})^{-1}L S_{21,q}.
+$$
+
+Moving one step toward the input gives $L \gets P_{i,q}R_{i,q}P_{i,q}$.
+This load is generally dense within an order. At an expansion the solver
+uses the undivided equations in Section 3.1 directly with this matrix load.
+At a contraction it swaps the ports of the small-to-large GSM and uses the
+reflection formula above. Both parities and all orders can be batched.
+Padding entries have zero coupling and propagation, and the solver discards
+them when it restores the original mode ordering.
+
+### 3.4 First-mode incidence and transverse reflections
 
 Co-centred circles and axis-aligned rectangles share two transverse mirror
 planes. Label the resulting four symmetry sectors by the two bits
@@ -208,7 +234,10 @@ For example, a rectangular TE$_{10}$ input drives the $(1,0)$ sector.
 It includes all rectangular modes with odd $m$ and even $n$, plus the
 odd-$q$ circular TE cosine and TM sine modes within the original truncation.
 The solver checks the actual first mode at each port and takes the union
-of their sectors.
+of their sectors. Since the transverse reflections and the azimuthal
+separation act at different stages, first-mode selection can reduce the
+basis before a run is packed by order. An offset port can prevent the global
+reduction while leaving a local coaxial run intact.
 
 ## 4. Physical Meaning of the GSM Blocks
 
